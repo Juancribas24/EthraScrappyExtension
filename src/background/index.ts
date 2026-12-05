@@ -1,4 +1,4 @@
-import { downloadChapterToSubfolder, getProjectDirHandle } from '../shared/fsStore';
+import { checkWritePermission, downloadChapterToSubfolder, getProjectDirHandle } from '../shared/fsStore';
 import {
   DEFAULT_PROFILE,
   INITIAL_AUTOMATION_STATE,
@@ -212,9 +212,12 @@ async function runAutomation(
           nextUrl: result.nextUrl,
         });
 
-        // If no FileSystemDirectoryHandle is assigned, auto-download via chrome.downloads when folderSubpath is set
+        // If no writable FileSystemDirectoryHandle is active, auto-download via chrome.downloads when folderSubpath is set
         const handle = await getProjectDirHandle(resolvedProjectId).catch(() => null);
-        if (!handle) {
+        const canUseHandle = handle
+          ? await checkWritePermission(handle, false).catch(() => false)
+          : false;
+        if (!canUseHandle) {
           const projects = await getProjects();
           const proj = projects.find((p) => p.id === resolvedProjectId);
           if (proj?.folderSubpath) {

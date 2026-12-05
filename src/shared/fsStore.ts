@@ -106,11 +106,12 @@ export async function writeChapterToFolder(
 }
 
 export function sanitizeSubfolder(name: string): string {
-  return name
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-    .replace(/\s+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 80);
+  return (
+    name
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .trim()
+      .slice(0, 80) || 'novela'
+  );
 }
 
 export async function downloadChapterToSubfolder(

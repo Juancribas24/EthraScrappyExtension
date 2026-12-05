@@ -64,6 +64,10 @@
                   <input id="project-subfolder" type="text" placeholder="Subcarpeta (ej: asi_es_como_se_toma_la_venganza)" title="Se guarda en Descargas/EthraScrappy/<subcarpeta>/capitulo_N.md (compatible con Brave/Chrome/Opera GX)" />
                   <input id="project-next-chapter" type="number" min="1" placeholder="Próx. #" style="width: 82px;" title="Número del próximo capítulo" />
                   <button id="save-project-match" class="btn-secondary btn-sm">Guardar Config</button>
+                  <button id="detect-folder" class="btn-accent btn-sm" title="Funciona en Brave, Chrome y Opera GX: selecciona tu carpeta existente para detectar su nombre y el último capitulo_N.md">
+                    Detectar Carpeta y Cap...
+                  </button>
+                  <input id="detect-folder-input" type="file" webkitdirectory multiple class="hidden" />
                   <button id="assign-folder" class="btn-primary btn-sm" title="Opcional (Chrome/Opera o Brave con flag): elige carpeta directa del PC">
                     Carpeta PC...
                   </button>

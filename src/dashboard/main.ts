@@ -252,6 +252,52 @@ document.getElementById('save-project-match')!.addEventListener('click', async (
   await loadProjectsView();
 });
 
+document.getElementById('detect-folder')!.addEventListener('click', () => {
+  (document.getElementById('detect-folder-input') as HTMLInputElement).click();
+});
+
+document.getElementById('detect-folder-input')!.addEventListener('change', async (e) => {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  if (files.length === 0) {
+    toast('La carpeta está vacía; escribe su nombre en Subcarpeta y Próx. # = 1.', true);
+    return;
+  }
+
+  const firstRel = files[0].webkitRelativePath || '';
+  const folderName = firstRel.split('/')[0]?.trim() || '';
+  let maxNum = 0;
+  for (const f of files) {
+    const m = /^capitulo_(\d+)\.md$/i.exec(f.name);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  const nextNum = maxNum + 1;
+
+  const subInput = document.getElementById('project-subfolder') as HTMLInputElement;
+  const nextInput = document.getElementById('project-next-chapter') as HTMLInputElement;
+  if (folderName) subInput.value = folderName;
+  nextInput.value = String(nextNum);
+
+  const proj = allProjects.find((p) => p.id === currentProjectId);
+  if (proj) {
+    const rawUrl = (document.getElementById('project-url-match') as HTMLInputElement).value.trim();
+    const normalizedUrl = rawUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    await saveProject({
+      ...proj,
+      urlMatch: normalizedUrl || proj.urlMatch,
+      folderSubpath: folderName || proj.folderSubpath,
+      nextChapter: nextNum,
+      updatedAt: Date.now(),
+    });
+    await loadProjectsView();
+  }
+  toast(`Detectado: "${folderName}" · Último cap: ${maxNum} → Próx: capitulo_${nextNum}.md`);
+});
+
 document.getElementById('assign-folder')!.addEventListener('click', async () => {
   const picker = (
     window as unknown as {
