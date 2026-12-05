@@ -82,7 +82,9 @@ async function loadProjectsView(): Promise<void> {
 
     const btn = document.createElement('button');
     btn.className = `list-card-btn ${proj.id === currentProjectId ? 'active' : ''}`;
-    btn.textContent = proj.name;
+    btn.innerHTML = `<span>${escapeHtml(proj.name)}</span>${
+      proj.urlMatch ? `<span class="muted small">${escapeHtml(proj.urlMatch)}</span>` : ''
+    }`;
     btn.addEventListener('click', async () => {
       currentProjectId = proj.id;
       currentItemId = '';
@@ -272,13 +274,44 @@ document.getElementById('export-zip')!.addEventListener('click', async () => {
   const zip = new JSZip();
   projectItems.forEach((item, idx) => {
     const num = String(idx + 1).padStart(4, '0');
-    const filename = `${num} - ${sanitizeFilename(item.title)}.txt`;
+    const filename = `${num} - ${sanitizeFilename(item.title)}.md`;
     zip.file(filename, `${item.title}\n\n${item.text}\n`);
   });
   const blob = await zip.generateAsync({ type: 'blob' });
   const proj = allProjects.find((p) => p.id === currentProjectId);
   downloadBlob(blob, `${sanitizeFilename(proj?.name ?? 'proyecto')}.zip`);
   toast('ZIP generado con todos los archivos.');
+});
+
+document.getElementById('export-folder')!.addEventListener('click', async () => {
+  if (projectItems.length === 0) return toast('No hay elementos para exportar.', true);
+  const picker = (window as unknown as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> })
+    .showDirectoryPicker;
+  if (!picker) {
+    toast('Tu navegador no soporta guardar directo en carpeta; usa ZIP.', true);
+    return;
+  }
+  try {
+    const rootDir = await picker();
+    const proj = allProjects.find((p) => p.id === currentProjectId);
+    const subDirName = sanitizeFilename(proj?.name ?? 'proyecto');
+    const targetDir = await rootDir.getDirectoryHandle(subDirName, { create: true });
+
+    for (let idx = 0; idx < projectItems.length; idx++) {
+      const item = projectItems[idx];
+      const num = String(idx + 1).padStart(4, '0');
+      const filename = `${num} - ${sanitizeFilename(item.title)}.md`;
+      const fileHandle = await targetDir.getFileHandle(filename, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(`${item.title}\n\n${item.text}\n`);
+      await writable.close();
+    }
+    toast(`Guardados ${projectItems.length} archivos en "${subDirName}/".`);
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError') {
+      toast('No se pudo guardar en la carpeta.', true);
+    }
+  }
 });
 
 // Profiles

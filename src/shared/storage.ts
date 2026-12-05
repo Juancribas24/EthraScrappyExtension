@@ -155,6 +155,27 @@ export async function deleteProject(id: string): Promise<ScrapeProject[]> {
   return final;
 }
 
+export function suggestUrlMatch(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const segments = u.pathname.split('/').filter(Boolean).slice(0, 2);
+    return segments.length > 0 ? `${u.hostname}/${segments.join('/')}` : u.hostname;
+  } catch {
+    return '';
+  }
+}
+
+export async function matchProjectForUrl(url: string): Promise<ScrapeProject | null> {
+  const projects = await getProjects();
+  const lower = url.toLowerCase();
+  const matches = projects.filter(
+    (p) => p.urlMatch && p.urlMatch.trim().length > 0 && lower.includes(p.urlMatch.trim().toLowerCase()),
+  );
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => (b.urlMatch?.length ?? 0) - (a.urlMatch?.length ?? 0));
+  return matches[0];
+}
+
 export async function getActiveProjectId(): Promise<string> {
   const res = await chrome.storage.local.get(KEYS.ACTIVE_PROJECT);
   const projects = await getProjects();

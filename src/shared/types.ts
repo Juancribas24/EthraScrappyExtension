@@ -17,6 +17,7 @@ export interface ScrapeProject {
   id: string;
   name: string;
   profileId: string;
+  urlMatch?: string;
   createdAt: number;
   updatedAt: number;
 }

@@ -23,7 +23,7 @@
 
       <section class="controls-grid">
         <label class="field">
-          <span>Proyecto</span>
+          <span>Carpeta / Proyecto</span>
           <select id="project-select"></select>
         </label>
         <label class="field">
@@ -31,6 +31,20 @@
           <select id="profile-select"></select>
         </label>
       </section>
+
+      <div id="new-page-box" class="new-page-box hidden">
+        <div class="picked-header">
+          <span>Página nueva detectada</span>
+          <code id="new-page-match"></code>
+        </div>
+        <div class="actions-row">
+          <input id="new-page-name" type="text" placeholder="Nombre de carpeta..." />
+          <button id="create-link-project" class="btn-primary btn-compact">Crear</button>
+          <button id="link-existing-project" class="btn-secondary btn-compact" title="Vincular esta URL a la carpeta seleccionada arriba">
+            Vincular
+          </button>
+        </div>
+      </div>
 
       <section class="actions-row">
         <button id="scrape-current" class="btn-primary">Scrapear Pestaña Actual</button>

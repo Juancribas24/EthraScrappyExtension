@@ -4,9 +4,13 @@ import {
   getLastPickedSelector,
   getProfiles,
   getProjects,
+  matchProjectForUrl,
+  saveProject,
   setActiveProjectId,
+  suggestUrlMatch,
+  uid,
 } from '../shared/storage';
-import type { AutomationState, RuntimeMessage } from '../shared/types';
+import type { AutomationState, RuntimeMessage, ScrapeProject } from '../shared/types';
 
 const projectSelect = document.getElementById('project-select') as HTMLSelectElement;
 const profileSelect = document.getElementById('profile-select') as HTMLSelectElement;
@@ -24,8 +28,14 @@ const startAutoBtn = document.getElementById('start-auto') as HTMLButtonElement;
 const stopAutoBtn = document.getElementById('stop-auto') as HTMLButtonElement;
 const autoStatus = document.getElementById('auto-status') as HTMLParagraphElement;
 const toastEl = document.getElementById('toast') as HTMLElement;
+const newPageBox = document.getElementById('new-page-box') as HTMLDivElement;
+const newPageMatchEl = document.getElementById('new-page-match') as HTMLElement;
+const newPageNameInput = document.getElementById('new-page-name') as HTMLInputElement;
+const createLinkBtn = document.getElementById('create-link-project') as HTMLButtonElement;
+const linkExistingBtn = document.getElementById('link-existing-project') as HTMLButtonElement;
 
 const selectedTabIds = new Set<number>();
+let currentSuggestedMatch = '';
 
 function showToast(message: string, isError = false): void {
   toastEl.textContent = message;
@@ -230,8 +240,68 @@ stopAutoBtn.addEventListener('click', async () => {
   renderAutomation(await getAutomationState());
 });
 
+async function detectActiveTabProject(): Promise<void> {
+  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!active?.url || !/^https?:/i.test(active.url)) {
+    newPageBox.classList.add('hidden');
+    return;
+  }
+
+  const matched = await matchProjectForUrl(active.url);
+  if (matched) {
+    projectSelect.value = matched.id;
+    await setActiveProjectId(matched.id);
+    newPageBox.classList.add('hidden');
+    return;
+  }
+
+  currentSuggestedMatch = suggestUrlMatch(active.url);
+  if (currentSuggestedMatch) {
+    newPageMatchEl.textContent = currentSuggestedMatch;
+    newPageNameInput.value = (active.title || currentSuggestedMatch).slice(0, 48).trim();
+    newPageBox.classList.remove('hidden');
+  }
+}
+
+createLinkBtn.addEventListener('click', async () => {
+  const name = newPageNameInput.value.trim();
+  if (!name || !currentSuggestedMatch) return;
+  const created: ScrapeProject = {
+    id: uid('proj'),
+    name,
+    profileId: profileSelect.value,
+    urlMatch: currentSuggestedMatch,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  await saveProject(created);
+  await setActiveProjectId(created.id);
+  await loadSelectors();
+  projectSelect.value = created.id;
+  newPageBox.classList.add('hidden');
+  showToast(`Carpeta "${name}" creada y vinculada.`);
+});
+
+linkExistingBtn.addEventListener('click', async () => {
+  if (!currentSuggestedMatch) return;
+  const projects = await getProjects();
+  const target = projects.find((p) => p.id === projectSelect.value);
+  if (!target) return;
+  const updated: ScrapeProject = {
+    ...target,
+    urlMatch: target.urlMatch ? `${target.urlMatch}` : currentSuggestedMatch,
+    updatedAt: Date.now(),
+  };
+  // If already had a different match, replace with the new page match so this page auto-selects it
+  updated.urlMatch = currentSuggestedMatch;
+  await saveProject(updated);
+  newPageBox.classList.add('hidden');
+  showToast(`Página vinculada a "${target.name}".`);
+});
+
 async function init(): Promise<void> {
   await Promise.all([loadSelectors(), loadOpenTabs(), refreshPicked()]);
+  await detectActiveTabProject();
   renderAutomation(await getAutomationState());
   setInterval(async () => {
     renderAutomation(await getAutomationState());
