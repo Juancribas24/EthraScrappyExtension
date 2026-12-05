@@ -123,6 +123,11 @@ async function loadProjectsView(): Promise<void> {
   document.getElementById('current-project-title')!.textContent = activeProj?.name ?? 'Proyecto';
   (document.getElementById('project-url-match') as HTMLInputElement).value =
     activeProj?.urlMatch ?? '';
+  (document.getElementById('project-subfolder') as HTMLInputElement).value =
+    activeProj?.folderSubpath ?? '';
+  (document.getElementById('project-next-chapter') as HTMLInputElement).value = String(
+    activeProj?.nextChapter ?? 1,
+  );
 
   await refreshDashFolderStatus();
   projectItems = await getItems(currentProjectId);
@@ -134,7 +139,10 @@ async function refreshDashFolderStatus(): Promise<void> {
   const unassignBtn = document.getElementById('unassign-folder')!;
   const handle = await getProjectDirHandle(currentProjectId);
   if (!handle) {
-    statusEl.textContent = 'Sin carpeta PC';
+    const activeProj = allProjects.find((p) => p.id === currentProjectId);
+    statusEl.textContent = activeProj?.folderSubpath
+      ? `⬇ Descargas/EthraScrappy/${activeProj.folderSubpath}/capitulo_${activeProj.nextChapter ?? 1}.md`
+      : 'Sin carpeta asignada';
     unassignBtn.classList.add('hidden');
     return;
   }
@@ -228,8 +236,19 @@ document.getElementById('save-project-match')!.addEventListener('click', async (
   if (!proj) return;
   const raw = (document.getElementById('project-url-match') as HTMLInputElement).value.trim();
   const normalized = raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-  await saveProject({ ...proj, urlMatch: normalized, updatedAt: Date.now() });
-  toast(normalized ? `URL vinculada: ${normalized}` : 'Vínculo de URL eliminado.');
+  const sub = (document.getElementById('project-subfolder') as HTMLInputElement).value.trim();
+  const nextCap = Math.max(
+    1,
+    Number((document.getElementById('project-next-chapter') as HTMLInputElement).value) || 1,
+  );
+  await saveProject({
+    ...proj,
+    urlMatch: normalized,
+    folderSubpath: sub || undefined,
+    nextChapter: nextCap,
+    updatedAt: Date.now(),
+  });
+  toast('Configuración de carpeta guardada.');
   await loadProjectsView();
 });
 
@@ -240,7 +259,10 @@ document.getElementById('assign-folder')!.addEventListener('click', async () => 
     }
   ).showDirectoryPicker;
   if (!picker) {
-    toast('Tu navegador no soporta File System Access API.', true);
+    toast(
+      'Brave bloquea showDirectoryPicker por defecto. Usa Subcarpeta + Próx. # (o activa brave://flags/#file-system-access-api).',
+      true,
+    );
     return;
   }
   try {

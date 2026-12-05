@@ -18,6 +18,8 @@ export interface ScrapeProject {
   name: string;
   profileId: string;
   urlMatch?: string;
+  folderSubpath?: string;
+  nextChapter?: number;
   createdAt: number;
   updatedAt: number;
 }

@@ -1,3 +1,6 @@
+import { saveProject } from './storage';
+import type { ScrapeProject } from './types';
+
 const DB_NAME = 'ethra_scrappy_fs';
 const STORE_NAME = 'dir_handles';
 const DB_VERSION = 1;
@@ -99,5 +102,40 @@ export async function writeChapterToFolder(
   const writable = await fileHandle.createWritable();
   await writable.write(`${title.trim()}\n\n${text.trim()}\n`);
   await writable.close();
+  return { filename, number: num };
+}
+
+export function sanitizeSubfolder(name: string): string {
+  return name
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80);
+}
+
+export async function downloadChapterToSubfolder(
+  project: ScrapeProject,
+  title: string,
+  text: string,
+): Promise<{ filename: string; number: number }> {
+  const num = Math.max(1, project.nextChapter ?? 1);
+  const sub = sanitizeSubfolder(project.folderSubpath || project.name || 'novela');
+  const filename = `EthraScrappy/${sub}/capitulo_${num}.md`;
+  const content = `${title.trim()}\n\n${text.trim()}\n`;
+  const dataUrl = `data:text/markdown;charset=utf-8,${encodeURIComponent(content)}`;
+
+  await chrome.downloads.download({
+    url: dataUrl,
+    filename,
+    saveAs: false,
+    conflictAction: 'overwrite',
+  });
+
+  await saveProject({
+    ...project,
+    nextChapter: num + 1,
+    updatedAt: Date.now(),
+  });
+
   return { filename, number: num };
 }

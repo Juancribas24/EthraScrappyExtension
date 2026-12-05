@@ -61,9 +61,11 @@
                 </div>
                 <div class="row-gap wrap">
                   <input id="project-url-match" type="text" placeholder="URL vinculada (ej: page.kakao.com/content/61351763)" title="Cualquier pestaña cuya URL contenga esto se guardará aquí automáticamente" />
-                  <button id="save-project-match" class="btn-secondary btn-sm">Guardar URL</button>
-                  <button id="assign-folder" class="btn-primary btn-sm" title="Asigna la carpeta de tu PC donde se guardará la secuencia capitulo_N.md">
-                    Asignar Carpeta PC...
+                  <input id="project-subfolder" type="text" placeholder="Subcarpeta (ej: asi_es_como_se_toma_la_venganza)" title="Se guarda en Descargas/EthraScrappy/<subcarpeta>/capitulo_N.md (compatible con Brave/Chrome/Opera GX)" />
+                  <input id="project-next-chapter" type="number" min="1" placeholder="Próx. #" style="width: 82px;" title="Número del próximo capítulo" />
+                  <button id="save-project-match" class="btn-secondary btn-sm">Guardar Config</button>
+                  <button id="assign-folder" class="btn-primary btn-sm" title="Opcional (Chrome/Opera o Brave con flag): elige carpeta directa del PC">
+                    Carpeta PC...
                   </button>
                   <span id="dash-folder-status" class="muted small">Sin carpeta PC</span>
                   <button id="unassign-folder" class="btn-secondary btn-sm hidden">Quitar</button>

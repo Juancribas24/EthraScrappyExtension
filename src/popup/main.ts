@@ -1,5 +1,6 @@
 import {
   checkWritePermission,
+  downloadChapterToSubfolder,
   getNextChapterNumber,
   getProjectDirHandle,
   writeChapterToFolder,
@@ -179,8 +180,15 @@ async function refreshFolderStatus(): Promise<void> {
 
   const handle = await getProjectDirHandle(projId);
   if (!handle) {
-    folderStatusText.textContent = 'Sin carpeta PC asignada';
-    folderActionBtn.textContent = 'Asignar en Panel';
+    const projects = await getProjects();
+    const proj = projects.find((p) => p.id === projId);
+    if (proj?.folderSubpath) {
+      folderStatusText.textContent = `⬇ ${proj.folderSubpath}/capitulo_${proj.nextChapter ?? 1}.md`;
+      folderActionBtn.textContent = 'Editar';
+    } else {
+      folderStatusText.textContent = 'Sin carpeta asignada';
+      folderActionBtn.textContent = 'Asignar en Panel';
+    }
     return;
   }
 
@@ -203,11 +211,21 @@ async function tryWriteToAssignedFolder(
   text: string,
 ): Promise<string | null> {
   const handle = await getProjectDirHandle(projectId);
-  if (!handle) return null;
-  const granted = await checkWritePermission(handle, true);
-  if (!granted) return null;
-  const written = await writeChapterToFolder(handle, title, text);
-  return `${written.filename} (${handle.name})`;
+  if (handle) {
+    const granted = await checkWritePermission(handle, true);
+    if (granted) {
+      const written = await writeChapterToFolder(handle, title, text);
+      return `${written.filename} (${handle.name})`;
+    }
+  }
+
+  const projects = await getProjects();
+  const proj = projects.find((p) => p.id === projectId);
+  if (proj?.folderSubpath) {
+    const dl = await downloadChapterToSubfolder(proj, title, text);
+    return dl.filename;
+  }
+  return null;
 }
 
 folderActionBtn.addEventListener('click', async () => {

@@ -1,3 +1,4 @@
+import { downloadChapterToSubfolder, getProjectDirHandle } from '../shared/fsStore';
 import {
   DEFAULT_PROFILE,
   INITIAL_AUTOMATION_STATE,
@@ -5,6 +6,7 @@ import {
   getActiveProjectId,
   getAutomationState,
   getProfiles,
+  getProjects,
   matchProfileForUrl,
   matchProjectForUrl,
   setAutomationState,
@@ -209,6 +211,16 @@ async function runAutomation(
           html: result.html,
           nextUrl: result.nextUrl,
         });
+
+        // If no FileSystemDirectoryHandle is assigned, auto-download via chrome.downloads when folderSubpath is set
+        const handle = await getProjectDirHandle(resolvedProjectId).catch(() => null);
+        if (!handle) {
+          const projects = await getProjects();
+          const proj = projects.find((p) => p.id === resolvedProjectId);
+          if (proj?.folderSubpath) {
+            await downloadChapterToSubfolder(proj, result.title, result.text);
+          }
+        }
 
         pagesScraped++;
         await setAutomationState({
