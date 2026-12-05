@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import {
   checkWritePermission,
   downloadChapterToSubfolder,
+  extractChapterNumberFromTitle,
   formatChapterFilename,
   getProjectDirHandle,
   sanitizeSubfolder,
@@ -258,7 +259,7 @@ async function runAutomation(
 
         if (settings.autoZipOnFinish) {
           const baseNum = Math.max(1, proj?.nextChapter ?? 1);
-          const capNum = baseNum + zipBatch.length;
+          const capNum = extractChapterNumberFromTitle(result.title) ?? baseNum + zipBatch.length;
           const chapterFile = formatChapterFilename(capNum, proj?.chapterPrefix ?? 'capitulo_');
           zipBatch.push({
             filename: chapterFile,

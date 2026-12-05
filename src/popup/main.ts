@@ -218,7 +218,14 @@ async function refreshFolderStatus(): Promise<void> {
   const projects = await getProjects();
   const proj = projects.find((p) => p.id === projId);
   const info = await getNextChapterInfo(handle, proj?.chapterPrefix ?? 'capitulo_');
-  folderStatusText.textContent = `📁 ${handle.name} · Próx: ${formatChapterFilename(info.nextNum, info.prefix)}`;
+  if (proj && (proj.nextChapter !== info.nextNum || (info.maxNum > 0 && proj.chapterPrefix !== info.prefix))) {
+    await saveProject({
+      ...proj,
+      nextChapter: info.nextNum,
+      chapterPrefix: info.maxNum > 0 ? info.prefix : proj.chapterPrefix,
+    });
+  }
+  folderStatusText.textContent = `📁 ${handle.name} · Último: ${info.maxNum} · Próx: ${formatChapterFilename(info.nextNum, info.prefix)}`;
   folderActionBtn.textContent = 'Cambiar';
 }
 

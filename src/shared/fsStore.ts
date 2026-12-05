@@ -90,6 +90,41 @@ export function parseChapterFilename(
   return null;
 }
 
+export function extractChapterNumberFromTitle(title: string): number | null {
+  const clean = title.trim();
+  if (!clean) return null;
+
+  // 1. Korean episode markers: 478화, 제478화, 478 회, 478장
+  const krMatch = /제?\s*(\d{1,5})\s*(?:화|회|장)/.exec(clean);
+  if (krMatch) {
+    const n = Number(krMatch[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+
+  // 2. Trailing parenthesized number: Title (478)
+  const parenMatch = /\((\d{1,5})\)\s*$/.exec(clean);
+  if (parenMatch) {
+    const n = Number(parenMatch[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+
+  // 3. Explicit English/Spanish markers: Episode 478, Chapter 478, Cap 478, Capítulo 478
+  const wordMatch = /(?:chapter|episode|cap(?:ítulo|itulo)?|ep\.?)\s*#?\s*(\d{1,5})\b/i.exec(clean);
+  if (wordMatch) {
+    const n = Number(wordMatch[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+
+  // 4. Leading number: "478" or "478. Title" or "478 - Title"
+  const leadMatch = /^\s*(\d{1,5})\s*(?:[.\-:]|$)/.exec(clean);
+  if (leadMatch) {
+    const n = Number(leadMatch[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+
+  return null;
+}
+
 export function formatChapterFilename(num: number, prefix: ChapterPrefix = 'capitulo_'): string {
   return `${prefix}${num}.md`;
 }
@@ -146,7 +181,8 @@ export async function writeChapterToFolder(
   fallbackPrefix: ChapterPrefix = 'capitulo_',
 ): Promise<{ filename: string; number: number }> {
   const info = await getNextChapterInfo(handle, fallbackPrefix);
-  const num = forcedNumber ?? info.nextNum;
+  const titleNum = extractChapterNumberFromTitle(title);
+  const num = forcedNumber ?? titleNum ?? info.nextNum;
   const prefix = info.maxNum > 0 ? info.prefix : fallbackPrefix;
   const filename = formatChapterFilename(num, prefix);
   const fileHandle = await handle.getFileHandle(filename, { create: true });
@@ -171,7 +207,8 @@ export async function downloadChapterToSubfolder(
   text: string,
 ): Promise<{ filename: string; number: number }> {
   const settings = await getAppSettings();
-  const num = Math.max(1, project.nextChapter ?? 1);
+  const titleNum = extractChapterNumberFromTitle(title);
+  const num = Math.max(1, titleNum ?? project.nextChapter ?? 1);
   const prefix: ChapterPrefix = project.chapterPrefix ?? 'capitulo_';
   const sub = sanitizeSubfolder(project.folderSubpath || project.name || 'novela');
   const chapterFile = formatChapterFilename(num, prefix);
