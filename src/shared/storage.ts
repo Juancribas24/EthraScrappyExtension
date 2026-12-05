@@ -1,0 +1,234 @@
+import {
+  AutomationState,
+  PickedSelectorInfo,
+  ScrapeProject,
+  ScrapedItem,
+  SiteProfile,
+} from './types';
+
+const KEYS = {
+  PROFILES: 'ethra_profiles',
+  PROJECTS: 'ethra_projects',
+  ITEMS: 'ethra_items',
+  AUTOMATION: 'ethra_automation',
+  LAST_PICKED: 'ethra_last_picked',
+  ACTIVE_PROJECT: 'ethra_active_project',
+} as const;
+
+export const DEFAULT_PROFILE: SiteProfile = {
+  id: 'default-auto',
+  name: 'Genérico (Auto)',
+  urlPattern: '*',
+  titleSelector: 'h1, .chapter-title, .entry-title, title',
+  contentSelector: 'article, main, .chapter-content, .entry-content, #content, body',
+  excludeSelectors: [
+    'script',
+    'style',
+    'noscript',
+    'nav',
+    'header',
+    'footer',
+    'aside',
+    '.ads',
+    '.advertisement',
+    '[aria-hidden="true"]',
+  ],
+  nextSelector: 'a[rel="next"], .next-chap, .nav-next a, a.next',
+  extractMode: 'paragraphs',
+  delayMs: 1500,
+  createdAt: 0,
+};
+
+export const KAKAO_PROFILE: SiteProfile = {
+  id: 'builtin-kakaopage',
+  name: 'KakaoPage (Novelas)',
+  urlPattern: 'page.kakao.com',
+  titleSelector: '.DC2CN h1, .DC2CN .txt0, h1',
+  contentSelector: '.DC2CN',
+  excludeSelectors: ['script', 'style', 'h1.txt0'],
+  nextSelector: 'button[aria-disabled="false"]:has(img[alt="다음 페이지"])',
+  extractMode: 'paragraphs',
+  delayMs: 1200,
+  createdAt: 0,
+};
+
+export const BUILTIN_PROFILES: SiteProfile[] = [DEFAULT_PROFILE, KAKAO_PROFILE];
+
+export const DEFAULT_PROJECT: ScrapeProject = {
+  id: 'default-project',
+  name: 'Proyecto General',
+  profileId: DEFAULT_PROFILE.id,
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+export const INITIAL_AUTOMATION_STATE: AutomationState = {
+  running: false,
+  tabId: null,
+  projectId: null,
+  profileId: null,
+  pagesScraped: 0,
+  maxPages: 10,
+  lastUrl: '',
+  lastTitle: '',
+  lastError: null,
+  startedAt: null,
+};
+
+export function uid(prefix = 'id'): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export async function getProfiles(): Promise<SiteProfile[]> {
+  const res = await chrome.storage.local.get(KEYS.PROFILES);
+  const list = (res[KEYS.PROFILES] as SiteProfile[] | undefined) ?? [];
+  if (list.length === 0) {
+    await chrome.storage.local.set({ [KEYS.PROFILES]: BUILTIN_PROFILES });
+    return BUILTIN_PROFILES;
+  }
+  const missing = BUILTIN_PROFILES.filter((bp) => !list.some((p) => p.id === bp.id));
+  if (missing.length > 0) {
+    const merged = [...list, ...missing];
+    await chrome.storage.local.set({ [KEYS.PROFILES]: merged });
+    return merged;
+  }
+  return list;
+}
+
+export async function saveProfile(profile: SiteProfile): Promise<SiteProfile[]> {
+  const list = await getProfiles();
+  const idx = list.findIndex((p) => p.id === profile.id);
+  const next = idx >= 0 ? list.map((p, i) => (i === idx ? profile : p)) : [...list, profile];
+  await chrome.storage.local.set({ [KEYS.PROFILES]: next });
+  return next;
+}
+
+export async function deleteProfile(id: string): Promise<SiteProfile[]> {
+  const list = await getProfiles();
+  const next = list.filter((p) => p.id !== id);
+  const final = next.length > 0 ? next : [DEFAULT_PROFILE];
+  await chrome.storage.local.set({ [KEYS.PROFILES]: final });
+  return final;
+}
+
+export async function matchProfileForUrl(url: string): Promise<SiteProfile> {
+  const profiles = await getProfiles();
+  const specific = profiles.find((p) => {
+    if (!p.urlPattern || p.urlPattern === '*') return false;
+    return url.toLowerCase().includes(p.urlPattern.toLowerCase());
+  });
+  return specific ?? profiles[0] ?? DEFAULT_PROFILE;
+}
+
+export async function getProjects(): Promise<ScrapeProject[]> {
+  const res = await chrome.storage.local.get(KEYS.PROJECTS);
+  const list = (res[KEYS.PROJECTS] as ScrapeProject[] | undefined) ?? [];
+  if (list.length === 0) {
+    const initial = { ...DEFAULT_PROJECT, createdAt: Date.now(), updatedAt: Date.now() };
+    await chrome.storage.local.set({ [KEYS.PROJECTS]: [initial] });
+    return [initial];
+  }
+  return list;
+}
+
+export async function saveProject(project: ScrapeProject): Promise<ScrapeProject[]> {
+  const list = await getProjects();
+  const idx = list.findIndex((p) => p.id === project.id);
+  const next = idx >= 0 ? list.map((p, i) => (i === idx ? project : p)) : [...list, project];
+  await chrome.storage.local.set({ [KEYS.PROJECTS]: next });
+  return next;
+}
+
+export async function deleteProject(id: string): Promise<ScrapeProject[]> {
+  const list = await getProjects();
+  const next = list.filter((p) => p.id !== id);
+  const final =
+    next.length > 0
+      ? next
+      : [{ ...DEFAULT_PROJECT, createdAt: Date.now(), updatedAt: Date.now() }];
+  await chrome.storage.local.set({ [KEYS.PROJECTS]: final });
+  // Also remove items belonging to the deleted project
+  const items = await getItems();
+  await chrome.storage.local.set({
+    [KEYS.ITEMS]: items.filter((item) => item.projectId !== id),
+  });
+  return final;
+}
+
+export async function getActiveProjectId(): Promise<string> {
+  const res = await chrome.storage.local.get(KEYS.ACTIVE_PROJECT);
+  const projects = await getProjects();
+  const stored = res[KEYS.ACTIVE_PROJECT] as string | undefined;
+  if (stored && projects.some((p) => p.id === stored)) {
+    return stored;
+  }
+  const fallback = projects[0].id;
+  await chrome.storage.local.set({ [KEYS.ACTIVE_PROJECT]: fallback });
+  return fallback;
+}
+
+export async function setActiveProjectId(id: string): Promise<void> {
+  await chrome.storage.local.set({ [KEYS.ACTIVE_PROJECT]: id });
+}
+
+export async function getItems(projectId?: string): Promise<ScrapedItem[]> {
+  const res = await chrome.storage.local.get(KEYS.ITEMS);
+  const list = (res[KEYS.ITEMS] as ScrapedItem[] | undefined) ?? [];
+  const filtered = projectId ? list.filter((i) => i.projectId === projectId) : list;
+  return filtered.sort((a, b) => a.order - b.order);
+}
+
+export async function addItem(
+  item: Omit<ScrapedItem, 'id' | 'scrapedAt' | 'order'>,
+): Promise<ScrapedItem> {
+  const all = await getItems();
+  const projectItems = all.filter((i) => i.projectId === item.projectId);
+  const maxOrder = projectItems.reduce((max, i) => Math.max(max, i.order), 0);
+
+  const created: ScrapedItem = {
+    ...item,
+    id: uid('item'),
+    scrapedAt: Date.now(),
+    order: maxOrder + 1,
+  };
+  await chrome.storage.local.set({ [KEYS.ITEMS]: [...all, created] });
+
+  const projects = await getProjects();
+  const proj = projects.find((p) => p.id === item.projectId);
+  if (proj) {
+    await saveProject({ ...proj, updatedAt: Date.now() });
+  }
+  return created;
+}
+
+export async function deleteItem(id: string): Promise<ScrapedItem[]> {
+  const all = await getItems();
+  const next = all.filter((i) => i.id !== id);
+  await chrome.storage.local.set({ [KEYS.ITEMS]: next });
+  return next;
+}
+
+export async function clearProjectItems(projectId: string): Promise<void> {
+  const all = await getItems();
+  await chrome.storage.local.set({
+    [KEYS.ITEMS]: all.filter((i) => i.projectId !== projectId),
+  });
+}
+
+export async function getAutomationState(): Promise<AutomationState> {
+  const res = await chrome.storage.local.get(KEYS.AUTOMATION);
+  return (res[KEYS.AUTOMATION] as AutomationState | undefined) ?? { ...INITIAL_AUTOMATION_STATE };
+}
+
+export async function setAutomationState(state: AutomationState): Promise<void> {
+  await chrome.storage.local.set({ [KEYS.AUTOMATION]: state });
+}
+
+export async function setLastPickedSelector(info: PickedSelectorInfo | null): Promise<void> {
+  await chrome.storage.local.set({ [KEYS.LAST_PICKED]: info });
+}
+
+export async function getLastPickedSelector(): Promise<PickedSelectorInfo | null> {
+  const res = await chrome.storage.local.get(KEYS.LAST_PICKED);
+  return (res[KEYS.LAST_PICKED] as PickedSelectorInfo | undefined) ?? null;
+}

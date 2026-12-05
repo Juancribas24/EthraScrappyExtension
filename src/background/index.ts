@@ -1,0 +1,328 @@
+import {
+  DEFAULT_PROFILE,
+  INITIAL_AUTOMATION_STATE,
+  addItem,
+  getAutomationState,
+  getProfiles,
+  matchProfileForUrl,
+  setAutomationState,
+  setLastPickedSelector,
+} from '../shared/storage';
+import type { ExtractResult, RuntimeMessage, SiteProfile } from '../shared/types';
+
+let stopRequested = false;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function ensureContentScript(tabId: number): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'PING' } satisfies RuntimeMessage);
+  } catch {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content.js'],
+    });
+  }
+}
+
+async function resolveProfile(profileId: string, url: string): Promise<SiteProfile> {
+  if (profileId === 'auto') {
+    return matchProfileForUrl(url);
+  }
+  const profiles = await getProfiles();
+  return profiles.find((p) => p.id === profileId) ?? DEFAULT_PROFILE;
+}
+
+async function scrapeSingleTab(
+  tabId: number,
+  projectId: string,
+  profileId: string,
+  includeHtml = false,
+): Promise<{ ok: boolean; title?: string; error?: string; result?: ExtractResult }> {
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.url || /^(chrome|edge|opera|brave|about):/i.test(tab.url)) {
+    return { ok: false, error: 'No se puede hacer scraping en páginas internas del navegador.' };
+  }
+
+  await ensureContentScript(tabId);
+  const profile = await resolveProfile(profileId, tab.url);
+
+  const result = (await chrome.tabs.sendMessage(tabId, {
+    type: 'EXTRACT_PAGE',
+    profile,
+    includeHtml,
+  } satisfies RuntimeMessage)) as ExtractResult;
+
+  if (!result.ok) {
+    return { ok: false, error: result.error ?? 'Error al extraer contenido.' };
+  }
+
+  await addItem({
+    projectId,
+    profileId: profile.id,
+    url: result.url,
+    title: result.title,
+    text: result.text,
+    html: result.html,
+    nextUrl: result.nextUrl,
+  });
+
+  return { ok: true, title: result.title, result };
+}
+
+function waitForTabComplete(tabId: number, timeoutMs = 20000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      chrome.tabs.onUpdated.removeListener(listener);
+      reject(new Error('Tiempo de espera agotado al cargar la siguiente página.'));
+    }, timeoutMs);
+
+    const listener = (updatedTabId: number, info: chrome.tabs.TabChangeInfo) => {
+      if (updatedTabId === tabId && info.status === 'complete') {
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve();
+      }
+    };
+
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
+
+function contentFingerprint(title: string, text: string): string {
+  return `${title}::${text.length}::${text.slice(0, 120)}`;
+}
+
+async function extractTabOnly(
+  tabId: number,
+  profileId: string,
+  includeHtml = false,
+): Promise<{ ok: boolean; profile: SiteProfile; result?: ExtractResult; error?: string }> {
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.url || /^(chrome|edge|opera|brave|about):/i.test(tab.url)) {
+    return {
+      ok: false,
+      profile: DEFAULT_PROFILE,
+      error: 'No se puede hacer scraping en páginas internas del navegador.',
+    };
+  }
+
+  await ensureContentScript(tabId);
+  const profile = await resolveProfile(profileId, tab.url);
+
+  const result = (await chrome.tabs.sendMessage(tabId, {
+    type: 'EXTRACT_PAGE',
+    profile,
+    includeHtml,
+  } satisfies RuntimeMessage)) as ExtractResult;
+
+  if (!result.ok) {
+    return { ok: false, profile, error: result.error ?? 'Error al extraer contenido.' };
+  }
+
+  return { ok: true, profile, result };
+}
+
+async function runAutomation(
+  tabId: number,
+  projectId: string,
+  profileId: string,
+  maxPages: number,
+): Promise<void> {
+  stopRequested = false;
+  const seenFingerprints = new Set<string>();
+  const visitedUrls = new Set<string>();
+  let consecutiveSameContent = 0;
+
+  await setAutomationState({
+    running: true,
+    tabId,
+    projectId,
+    profileId,
+    pagesScraped: 0,
+    maxPages,
+    lastUrl: '',
+    lastTitle: '',
+    lastError: null,
+    startedAt: Date.now(),
+  });
+
+  let pagesScraped = 0;
+
+  try {
+    while (!stopRequested && pagesScraped < maxPages) {
+      const tab = await chrome.tabs.get(tabId);
+      const currentUrl = tab.url ?? '';
+
+      const extracted = await extractTabOnly(tabId, profileId, false);
+      if (!extracted.ok || !extracted.result) {
+        await setAutomationState({
+          running: false,
+          tabId,
+          projectId,
+          profileId,
+          pagesScraped,
+          maxPages,
+          lastUrl: currentUrl,
+          lastTitle: tab.title ?? '',
+          lastError: extracted.error ?? 'Error desconocido',
+          startedAt: Date.now(),
+        });
+        return;
+      }
+
+      const { profile, result } = extracted;
+      const fp = contentFingerprint(result.title, result.text);
+
+      if (!seenFingerprints.has(fp)) {
+        seenFingerprints.add(fp);
+        visitedUrls.add(currentUrl);
+        consecutiveSameContent = 0;
+
+        await addItem({
+          projectId,
+          profileId: profile.id,
+          url: result.url,
+          title: result.title,
+          text: result.text,
+          html: result.html,
+          nextUrl: result.nextUrl,
+        });
+
+        pagesScraped++;
+        await setAutomationState({
+          running: true,
+          tabId,
+          projectId,
+          profileId,
+          pagesScraped,
+          maxPages,
+          lastUrl: result.url,
+          lastTitle: result.title,
+          lastError: null,
+          startedAt: Date.now(),
+        });
+      } else {
+        consecutiveSameContent++;
+        if (consecutiveSameContent >= 25) {
+          break;
+        }
+      }
+
+      if (stopRequested || pagesScraped >= maxPages) {
+        break;
+      }
+
+      if (result.nextUrl && !visitedUrls.has(result.nextUrl)) {
+        const loadPromise = waitForTabComplete(tabId);
+        await chrome.tabs.update(tabId, { url: result.nextUrl });
+        await loadPromise;
+      } else if (result.hasNextElement && profile.nextSelector) {
+        const loadPromise = waitForTabComplete(tabId, 4000).catch(() => undefined);
+        const clickRes = (await chrome.tabs.sendMessage(tabId, {
+          type: 'CLICK_NEXT',
+          selector: profile.nextSelector,
+        } satisfies RuntimeMessage)) as { ok: boolean };
+        if (!clickRes.ok) {
+          break;
+        }
+        await loadPromise;
+      } else {
+        break;
+      }
+
+      await sleep(Math.max(400, profile.delayMs || 1500));
+    }
+  } catch (err) {
+    const state = await getAutomationState();
+    await setAutomationState({
+      ...state,
+      running: false,
+      lastError: err instanceof Error ? err.message : String(err),
+    });
+    return;
+  }
+
+  const finalState = await getAutomationState();
+  await setAutomationState({
+    ...finalState,
+    running: false,
+  });
+}
+
+chrome.runtime.onInstalled.addListener(async () => {
+  const state = await getAutomationState();
+  if (state.running) {
+    await setAutomationState({ ...INITIAL_AUTOMATION_STATE });
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
+  if (msg.type === 'SCRAPE_TAB') {
+    scrapeSingleTab(msg.tabId, msg.projectId, msg.profileId, msg.includeHtml)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === 'SCRAPE_SELECTED_TABS') {
+    (async () => {
+      const results: Array<{ tabId: number; ok: boolean; title?: string; error?: string }> = [];
+      for (const tabId of msg.tabIds) {
+        try {
+          const res = await scrapeSingleTab(tabId, msg.projectId, msg.profileId, msg.includeHtml);
+          results.push({ tabId, ok: res.ok, title: res.title, error: res.error });
+        } catch (err) {
+          results.push({ tabId, ok: false, error: String(err) });
+        }
+      }
+      sendResponse({ ok: true, results });
+    })();
+    return true;
+  }
+
+  if (msg.type === 'START_PICKER') {
+    (async () => {
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!active?.id) {
+        sendResponse({ ok: false, error: 'No hay pestaña activa.' });
+        return;
+      }
+      await ensureContentScript(active.id);
+      await chrome.tabs.sendMessage(active.id, {
+        type: 'START_PICKER',
+        targetField: msg.targetField,
+      } satisfies RuntimeMessage);
+      sendResponse({ ok: true });
+    })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === 'PICKER_RESULT') {
+    setLastPickedSelector(msg.info).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (msg.type === 'START_AUTOMATION') {
+    runAutomation(msg.tabId, msg.projectId, msg.profileId, msg.maxPages);
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (msg.type === 'STOP_AUTOMATION') {
+    stopRequested = true;
+    getAutomationState().then((state) =>
+      setAutomationState({ ...state, running: false }).then(() => sendResponse({ ok: true })),
+    );
+    return true;
+  }
+
+  if (msg.type === 'GET_AUTOMATION_STATE') {
+    getAutomationState().then(sendResponse);
+    return true;
+  }
+
+  return false;
+});

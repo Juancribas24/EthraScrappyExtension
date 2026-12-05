@@ -1,0 +1,551 @@
+import JSZip from 'jszip';
+import {
+  clearProjectItems,
+  deleteItem,
+  deleteProfile,
+  deleteProject,
+  getActiveProjectId,
+  getAutomationState,
+  getItems,
+  getLastPickedSelector,
+  getProfiles,
+  getProjects,
+  saveProfile,
+  saveProject,
+  setActiveProjectId,
+  uid,
+} from '../shared/storage';
+import type { RuntimeMessage, ScrapeProject, ScrapedItem, SiteProfile } from '../shared/types';
+
+let currentProjectId = '';
+let currentItemId = '';
+let currentProfileId = '';
+let allProjects: ScrapeProject[] = [];
+let allProfiles: SiteProfile[] = [];
+let projectItems: ScrapedItem[] = [];
+const selectedTabIds = new Set<number>();
+
+const toastEl = document.getElementById('dash-toast') as HTMLDivElement;
+
+function toast(msg: string, isError = false): void {
+  toastEl.textContent = msg;
+  toastEl.classList.toggle('error', isError);
+  toastEl.classList.remove('hidden');
+  setTimeout(() => toastEl.classList.add('hidden'), 3200);
+}
+
+function sanitizeFilename(name: string): string {
+  return (
+    name
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80) || 'item'
+  );
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Navigation
+document.querySelectorAll<HTMLButtonElement>('.nav-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab!;
+    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(`tab-${tab}`)?.classList.add('active');
+    if (tab === 'tabs') loadDashboardTabs();
+    if (tab === 'profiles') loadPickedBanner();
+  });
+});
+
+// Projects & Items
+async function loadProjectsView(): Promise<void> {
+  allProjects = await getProjects();
+  if (!currentProjectId || !allProjects.some((p) => p.id === currentProjectId)) {
+    currentProjectId = await getActiveProjectId();
+  }
+
+  const listEl = document.getElementById('projects-list')!;
+  listEl.innerHTML = '';
+
+  for (const proj of allProjects) {
+    const row = document.createElement('div');
+    row.className = 'row-gap';
+
+    const btn = document.createElement('button');
+    btn.className = `list-card-btn ${proj.id === currentProjectId ? 'active' : ''}`;
+    btn.textContent = proj.name;
+    btn.addEventListener('click', async () => {
+      currentProjectId = proj.id;
+      currentItemId = '';
+      await setActiveProjectId(proj.id);
+      await loadProjectsView();
+    });
+
+    row.appendChild(btn);
+
+    if (allProjects.length > 1) {
+      const del = document.createElement('button');
+      del.className = 'btn-danger btn-sm';
+      del.textContent = '×';
+      del.title = 'Eliminar proyecto';
+      del.addEventListener('click', async () => {
+        await deleteProject(proj.id);
+        toast('Proyecto eliminado.');
+        await loadProjectsView();
+        await loadTabSelects();
+      });
+      row.appendChild(del);
+    }
+
+    listEl.appendChild(row);
+  }
+
+  const activeProj = allProjects.find((p) => p.id === currentProjectId);
+  document.getElementById('current-project-title')!.textContent = activeProj?.name ?? 'Proyecto';
+
+  projectItems = await getItems(currentProjectId);
+  renderItemsList();
+}
+
+function renderItemsList(): void {
+  const query = (document.getElementById('search-items') as HTMLInputElement).value
+    .trim()
+    .toLowerCase();
+  const filtered = query
+    ? projectItems.filter(
+        (i) => i.title.toLowerCase().includes(query) || i.text.toLowerCase().includes(query),
+      )
+    : projectItems;
+
+  document.getElementById('items-count')!.textContent = `${filtered.length} elementos`;
+  const listEl = document.getElementById('items-list')!;
+  listEl.innerHTML = '';
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<p class="muted small">No hay textos guardados en este proyecto todavía.</p>';
+    renderPreview(null);
+    return;
+  }
+
+  if (!currentItemId || !filtered.some((i) => i.id === currentItemId)) {
+    currentItemId = filtered[0].id;
+  }
+
+  for (const item of filtered) {
+    const div = document.createElement('div');
+    div.className = `item-row ${item.id === currentItemId ? 'active' : ''}`;
+    div.innerHTML = `
+      <div class="item-row-title">${escapeHtml(item.title)}</div>
+      <div class="item-row-meta">#${item.order} · ${item.text.length} caracteres</div>
+    `;
+    div.addEventListener('click', () => {
+      currentItemId = item.id;
+      renderItemsList();
+    });
+    listEl.appendChild(div);
+  }
+
+  const selected = filtered.find((i) => i.id === currentItemId) ?? null;
+  renderPreview(selected);
+}
+
+function renderPreview(item: ScrapedItem | null): void {
+  const titleEl = document.getElementById('preview-title')!;
+  const urlEl = document.getElementById('preview-url') as HTMLAnchorElement;
+  const textEl = document.getElementById('preview-text')!;
+  const copyBtn = document.getElementById('copy-preview') as HTMLButtonElement;
+  const delBtn = document.getElementById('delete-preview') as HTMLButtonElement;
+
+  if (!item) {
+    titleEl.textContent = 'Selecciona un elemento';
+    urlEl.textContent = '';
+    urlEl.removeAttribute('href');
+    textEl.textContent = 'Aquí verás el texto extraído...';
+    copyBtn.disabled = true;
+    delBtn.disabled = true;
+    return;
+  }
+
+  titleEl.textContent = item.title;
+  urlEl.textContent = item.url;
+  urlEl.href = item.url;
+  textEl.textContent = item.text;
+  copyBtn.disabled = false;
+  delBtn.disabled = false;
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+document.getElementById('search-items')!.addEventListener('input', renderItemsList);
+
+document.getElementById('create-project')!.addEventListener('click', async () => {
+  const input = document.getElementById('new-project-name') as HTMLInputElement;
+  const name = input.value.trim();
+  if (!name) return;
+  const created: ScrapeProject = {
+    id: uid('proj'),
+    name,
+    profileId: 'auto',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  await saveProject(created);
+  currentProjectId = created.id;
+  await setActiveProjectId(created.id);
+  input.value = '';
+  toast(`Proyecto "${name}" creado.`);
+  await loadProjectsView();
+  await loadTabSelects();
+});
+
+document.getElementById('copy-preview')!.addEventListener('click', async () => {
+  const item = projectItems.find((i) => i.id === currentItemId);
+  if (!item) return;
+  await navigator.clipboard.writeText(`${item.title}\n\n${item.text}`);
+  toast('Texto copiado al portapapeles.');
+});
+
+document.getElementById('delete-preview')!.addEventListener('click', async () => {
+  if (!currentItemId) return;
+  await deleteItem(currentItemId);
+  currentItemId = '';
+  toast('Elemento eliminado.');
+  await loadProjectsView();
+});
+
+document.getElementById('clear-items')!.addEventListener('click', async () => {
+  if (projectItems.length === 0) return;
+  await clearProjectItems(currentProjectId);
+  currentItemId = '';
+  toast('Proyecto vaciado.');
+  await loadProjectsView();
+});
+
+document.getElementById('export-txt')!.addEventListener('click', () => {
+  if (projectItems.length === 0) return toast('No hay elementos para exportar.', true);
+  const content = projectItems.map((i) => `${i.title}\n${'='.repeat(40)}\n\n${i.text}`).join('\n\n\n');
+  const proj = allProjects.find((p) => p.id === currentProjectId);
+  downloadBlob(
+    new Blob([content], { type: 'text/plain;charset=utf-8' }),
+    `${sanitizeFilename(proj?.name ?? 'proyecto')}.txt`,
+  );
+});
+
+document.getElementById('export-md')!.addEventListener('click', () => {
+  if (projectItems.length === 0) return toast('No hay elementos para exportar.', true);
+  const content = projectItems
+    .map((i) => `# ${i.title}\n\n> Fuente: ${i.url}\n\n${i.text}`)
+    .join('\n\n---\n\n');
+  const proj = allProjects.find((p) => p.id === currentProjectId);
+  downloadBlob(
+    new Blob([content], { type: 'text/markdown;charset=utf-8' }),
+    `${sanitizeFilename(proj?.name ?? 'proyecto')}.md`,
+  );
+});
+
+document.getElementById('export-json')!.addEventListener('click', () => {
+  if (projectItems.length === 0) return toast('No hay elementos para exportar.', true);
+  const proj = allProjects.find((p) => p.id === currentProjectId);
+  downloadBlob(
+    new Blob([JSON.stringify(projectItems, null, 2)], { type: 'application/json;charset=utf-8' }),
+    `${sanitizeFilename(proj?.name ?? 'proyecto')}.json`,
+  );
+});
+
+document.getElementById('export-zip')!.addEventListener('click', async () => {
+  if (projectItems.length === 0) return toast('No hay elementos para exportar.', true);
+  const zip = new JSZip();
+  projectItems.forEach((item, idx) => {
+    const num = String(idx + 1).padStart(4, '0');
+    const filename = `${num} - ${sanitizeFilename(item.title)}.txt`;
+    zip.file(filename, `${item.title}\n\n${item.text}\n`);
+  });
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const proj = allProjects.find((p) => p.id === currentProjectId);
+  downloadBlob(blob, `${sanitizeFilename(proj?.name ?? 'proyecto')}.zip`);
+  toast('ZIP generado con todos los archivos.');
+});
+
+// Profiles
+async function loadProfilesView(): Promise<void> {
+  allProfiles = await getProfiles();
+  if (!currentProfileId || !allProfiles.some((p) => p.id === currentProfileId)) {
+    currentProfileId = allProfiles[0].id;
+  }
+
+  const listEl = document.getElementById('profiles-list')!;
+  listEl.innerHTML = '';
+
+  for (const prof of allProfiles) {
+    const btn = document.createElement('button');
+    btn.className = `list-card-btn ${prof.id === currentProfileId ? 'active' : ''}`;
+    btn.innerHTML = `<span>${escapeHtml(prof.name)}</span><span class="muted small">${escapeHtml(prof.urlPattern)}</span>`;
+    btn.addEventListener('click', () => {
+      currentProfileId = prof.id;
+      loadProfilesView();
+    });
+    listEl.appendChild(btn);
+  }
+
+  const active = allProfiles.find((p) => p.id === currentProfileId)!;
+  fillProfileForm(active);
+}
+
+function fillProfileForm(prof: SiteProfile): void {
+  (document.getElementById('prof-id') as HTMLInputElement).value = prof.id;
+  (document.getElementById('prof-name') as HTMLInputElement).value = prof.name;
+  (document.getElementById('prof-url') as HTMLInputElement).value = prof.urlPattern;
+  (document.getElementById('prof-title') as HTMLInputElement).value = prof.titleSelector;
+  (document.getElementById('prof-content') as HTMLInputElement).value = prof.contentSelector;
+  (document.getElementById('prof-exclude') as HTMLInputElement).value = prof.excludeSelectors.join(', ');
+  (document.getElementById('prof-next') as HTMLInputElement).value = prof.nextSelector;
+  (document.getElementById('prof-mode') as HTMLSelectElement).value = prof.extractMode;
+  (document.getElementById('prof-delay') as HTMLInputElement).value = String(prof.delayMs);
+}
+
+async function loadPickedBanner(): Promise<void> {
+  const picked = await getLastPickedSelector();
+  const banner = document.getElementById('picked-banner')!;
+  if (picked) {
+    document.getElementById('dash-picked-selector')!.textContent = picked.selector;
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-apply-picked]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const sel = document.getElementById('dash-picked-selector')!.textContent ?? '';
+    if (!sel) return;
+    const field = btn.dataset.applyPicked;
+    if (field === 'title') (document.getElementById('prof-title') as HTMLInputElement).value = sel;
+    if (field === 'content') (document.getElementById('prof-content') as HTMLInputElement).value = sel;
+    if (field === 'next') (document.getElementById('prof-next') as HTMLInputElement).value = sel;
+    toast('Selector aplicado al formulario. Recuerda guardar el perfil.');
+  });
+});
+
+document.getElementById('new-profile')!.addEventListener('click', () => {
+  const blank: SiteProfile = {
+    id: uid('prof'),
+    name: 'Nuevo Sitio',
+    urlPattern: '',
+    titleSelector: 'h1',
+    contentSelector: '.chapter-content, article',
+    excludeSelectors: ['script', 'style', '.ads'],
+    nextSelector: 'a[rel="next"]',
+    extractMode: 'paragraphs',
+    delayMs: 1500,
+    createdAt: Date.now(),
+  };
+  currentProfileId = blank.id;
+  fillProfileForm(blank);
+});
+
+document.getElementById('profile-form')!.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = (document.getElementById('prof-id') as HTMLInputElement).value || uid('prof');
+  const profile: SiteProfile = {
+    id,
+    name: (document.getElementById('prof-name') as HTMLInputElement).value.trim(),
+    urlPattern: (document.getElementById('prof-url') as HTMLInputElement).value.trim() || '*',
+    titleSelector: (document.getElementById('prof-title') as HTMLInputElement).value.trim(),
+    contentSelector: (document.getElementById('prof-content') as HTMLInputElement).value.trim(),
+    excludeSelectors: (document.getElementById('prof-exclude') as HTMLInputElement).value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    nextSelector: (document.getElementById('prof-next') as HTMLInputElement).value.trim(),
+    extractMode: (document.getElementById('prof-mode') as HTMLSelectElement).value as SiteProfile['extractMode'],
+    delayMs: Math.max(300, Number((document.getElementById('prof-delay') as HTMLInputElement).value) || 1500),
+    createdAt: Date.now(),
+  };
+  await saveProfile(profile);
+  currentProfileId = profile.id;
+  toast(`Perfil "${profile.name}" guardado.`);
+  await loadProfilesView();
+  await loadTabSelects();
+});
+
+document.getElementById('delete-profile')!.addEventListener('click', async () => {
+  if (!currentProfileId) return;
+  await deleteProfile(currentProfileId);
+  currentProfileId = '';
+  toast('Perfil eliminado.');
+  await loadProfilesView();
+  await loadTabSelects();
+});
+
+// Tabs & Automation
+async function loadTabSelects(): Promise<void> {
+  const [projects, profiles, activeProj] = await Promise.all([
+    getProjects(),
+    getProfiles(),
+    getActiveProjectId(),
+  ]);
+
+  const projSel = document.getElementById('dash-project-select') as HTMLSelectElement;
+  projSel.innerHTML = '';
+  for (const p of projects) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.name;
+    if (p.id === activeProj) opt.selected = true;
+    projSel.appendChild(opt);
+  }
+
+  const profSel = document.getElementById('dash-profile-select') as HTMLSelectElement;
+  profSel.innerHTML = '<option value="auto">Auto-detectar por URL</option>';
+  for (const pr of profiles) {
+    const opt = document.createElement('option');
+    opt.value = pr.id;
+    opt.textContent = pr.name;
+    profSel.appendChild(opt);
+  }
+}
+
+function updateBatchBtn(): void {
+  const btn = document.getElementById('dash-scrape-selected') as HTMLButtonElement;
+  btn.textContent = `Scrapear Pestañas Seleccionadas (${selectedTabIds.size})`;
+  btn.disabled = selectedTabIds.size === 0;
+}
+
+async function loadDashboardTabs(): Promise<void> {
+  const tabs = await chrome.tabs.query({});
+  const valid = tabs.filter((t) => t.id && t.url && /^https?:/i.test(t.url));
+  const listEl = document.getElementById('dash-tabs-list')!;
+  listEl.innerHTML = '';
+
+  if (valid.length === 0) {
+    listEl.innerHTML = '<p class="muted small">No hay pestañas web abiertas.</p>';
+    return;
+  }
+
+  for (const tab of valid) {
+    const id = tab.id!;
+    const row = document.createElement('div');
+    row.className = 'dash-tab-row';
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = selectedTabIds.has(id);
+    cb.addEventListener('change', () => {
+      if (cb.checked) selectedTabIds.add(id);
+      else selectedTabIds.delete(id);
+      updateBatchBtn();
+    });
+
+    const info = document.createElement('div');
+    info.className = 'dash-tab-info';
+    info.innerHTML = `
+      <div class="dash-tab-title">${escapeHtml(tab.title || 'Sin título')}</div>
+      <div class="dash-tab-url">${escapeHtml(tab.url || '')}</div>
+    `;
+
+    const scrapeBtn = document.createElement('button');
+    scrapeBtn.className = 'btn-secondary btn-sm';
+    scrapeBtn.textContent = 'Scrapear';
+    scrapeBtn.addEventListener('click', async () => {
+      const projectId = (document.getElementById('dash-project-select') as HTMLSelectElement).value;
+      const profileId = (document.getElementById('dash-profile-select') as HTMLSelectElement).value;
+      const res = (await chrome.runtime.sendMessage({
+        type: 'SCRAPE_TAB',
+        tabId: id,
+        projectId,
+        profileId,
+      } satisfies RuntimeMessage)) as { ok: boolean; title?: string; error?: string };
+
+      if (res.ok) {
+        toast(`Guardado: ${res.title}`);
+        await loadProjectsView();
+      } else {
+        toast(res.error ?? 'Error al scrapear', true);
+      }
+    });
+
+    const autoBtn = document.createElement('button');
+    autoBtn.className = 'btn-accent btn-sm';
+    autoBtn.textContent = 'Auto-Paginar';
+    autoBtn.addEventListener('click', async () => {
+      const projectId = (document.getElementById('dash-project-select') as HTMLSelectElement).value;
+      const profileId = (document.getElementById('dash-profile-select') as HTMLSelectElement).value;
+      const maxPages = Math.max(
+        1,
+        Number((document.getElementById('dash-max-pages') as HTMLInputElement).value) || 20,
+      );
+      await chrome.runtime.sendMessage({
+        type: 'START_AUTOMATION',
+        tabId: id,
+        projectId,
+        profileId,
+        maxPages,
+      } satisfies RuntimeMessage);
+      toast('Automatización iniciada.');
+    });
+
+    row.appendChild(cb);
+    row.appendChild(info);
+    row.appendChild(scrapeBtn);
+    row.appendChild(autoBtn);
+    listEl.appendChild(row);
+  }
+}
+
+document.getElementById('refresh-tabs')!.addEventListener('click', loadDashboardTabs);
+
+document.getElementById('dash-scrape-selected')!.addEventListener('click', async () => {
+  if (selectedTabIds.size === 0) return;
+  const projectId = (document.getElementById('dash-project-select') as HTMLSelectElement).value;
+  const profileId = (document.getElementById('dash-profile-select') as HTMLSelectElement).value;
+  const res = (await chrome.runtime.sendMessage({
+    type: 'SCRAPE_SELECTED_TABS',
+    tabIds: Array.from(selectedTabIds),
+    projectId,
+    profileId,
+  } satisfies RuntimeMessage)) as { ok: boolean; results: Array<{ ok: boolean }> };
+
+  const okCount = res.results.filter((r) => r.ok).length;
+  toast(`Scrapeadas ${okCount}/${res.results.length} pestañas.`);
+  await loadProjectsView();
+});
+
+document.getElementById('banner-stop')!.addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'STOP_AUTOMATION' } satisfies RuntimeMessage);
+  toast('Automatización detenida.');
+});
+
+async function pollAutomation(): Promise<void> {
+  const state = await getAutomationState();
+  const banner = document.getElementById('auto-banner')!;
+  const text = document.getElementById('auto-banner-text')!;
+  if (state.running) {
+    banner.classList.remove('hidden');
+    text.textContent = `${state.pagesScraped}/${state.maxPages} · ${state.lastTitle || '...'}`;
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+async function init(): Promise<void> {
+  await Promise.all([loadProjectsView(), loadProfilesView(), loadTabSelects(), loadPickedBanner()]);
+  await pollAutomation();
+  setInterval(pollAutomation, 1200);
+}
+
+init();

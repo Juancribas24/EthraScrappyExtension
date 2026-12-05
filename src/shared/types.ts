@@ -1,0 +1,91 @@
+export type ExtractMode = 'paragraphs' | 'text' | 'html';
+
+export interface SiteProfile {
+  id: string;
+  name: string;
+  urlPattern: string;
+  titleSelector: string;
+  contentSelector: string;
+  excludeSelectors: string[];
+  nextSelector: string;
+  extractMode: ExtractMode;
+  delayMs: number;
+  createdAt: number;
+}
+
+export interface ScrapeProject {
+  id: string;
+  name: string;
+  profileId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ScrapedItem {
+  id: string;
+  projectId: string;
+  profileId: string;
+  url: string;
+  title: string;
+  text: string;
+  html?: string;
+  nextUrl: string | null;
+  scrapedAt: number;
+  order: number;
+}
+
+export interface AutomationState {
+  running: boolean;
+  tabId: number | null;
+  projectId: string | null;
+  profileId: string | null;
+  pagesScraped: number;
+  maxPages: number;
+  lastUrl: string;
+  lastTitle: string;
+  lastError: string | null;
+  startedAt: number | null;
+}
+
+export interface PickedSelectorInfo {
+  selector: string;
+  tagName: string;
+  sampleText: string;
+  url: string;
+  pickedAt: number;
+}
+
+export interface ExtractResult {
+  ok: boolean;
+  url: string;
+  title: string;
+  text: string;
+  html?: string;
+  nextUrl: string | null;
+  hasNextElement: boolean;
+  error?: string;
+}
+
+export type RuntimeMessage =
+  | { type: 'PING' }
+  | { type: 'EXTRACT_PAGE'; profile: SiteProfile; includeHtml?: boolean }
+  | { type: 'CLICK_NEXT'; selector: string }
+  | { type: 'START_PICKER'; targetField?: 'titleSelector' | 'contentSelector' | 'nextSelector' }
+  | { type: 'PICKER_RESULT'; info: PickedSelectorInfo; targetField?: string }
+  | { type: 'SCRAPE_TAB'; tabId: number; projectId: string; profileId: string; includeHtml?: boolean }
+  | {
+      type: 'SCRAPE_SELECTED_TABS';
+      tabIds: number[];
+      projectId: string;
+      profileId: string;
+      includeHtml?: boolean;
+    }
+  | {
+      type: 'START_AUTOMATION';
+      tabId: number;
+      projectId: string;
+      profileId: string;
+      maxPages: number;
+    }
+  | { type: 'STOP_AUTOMATION' }
+  | { type: 'GET_AUTOMATION_STATE' };

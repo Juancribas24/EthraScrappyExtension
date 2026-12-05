@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EthraScrappy</title>
+    <link rel="stylesheet" href="/src/popup/style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <div class="logo">E</div>
+          <div>
+            <h1>EthraScrappy</h1>
+            <p class="subtitle">Extractor &amp; Automatización</p>
+          </div>
+        </div>
+        <button id="open-dashboard" class="btn-ghost" title="Abrir Panel Completo">
+          Panel ↗
+        </button>
+      </header>
+
+      <section class="controls-grid">
+        <label class="field">
+          <span>Proyecto</span>
+          <select id="project-select"></select>
+        </label>
+        <label class="field">
+          <span>Perfil / Reglas</span>
+          <select id="profile-select"></select>
+        </label>
+      </section>
+
+      <section class="actions-row">
+        <button id="scrape-current" class="btn-primary">Scrapear Pestaña Actual</button>
+        <button id="start-picker" class="btn-secondary" title="Haz clic en cualquier div de la página para obtener su selector CSS">
+          Elegir div
+        </button>
+      </section>
+
+      <div id="picked-box" class="picked-box hidden">
+        <div class="picked-header">
+          <span>Último selector capturado</span>
+          <button id="copy-picked" class="btn-mini">Copiar</button>
+        </div>
+        <code id="picked-selector"></code>
+      </div>
+
+      <section class="tabs-section">
+        <div class="section-header">
+          <span>Pestañas abiertas (<span id="tabs-count">0</span>)</span>
+          <button id="scrape-selected" class="btn-mini" disabled>Scrapear (0)</button>
+        </div>
+        <div id="tabs-list" class="tabs-list"></div>
+      </section>
+
+      <section class="auto-section">
+        <div class="section-header">
+          <span>Automatización (Siguiente pág.)</span>
+          <label class="inline-field">
+            Máx:
+            <input id="max-pages" type="number" min="1" max="500" value="10" />
+          </label>
+        </div>
+        <div class="actions-row">
+          <button id="start-auto" class="btn-accent">Iniciar Auto-Paginación</button>
+          <button id="stop-auto" class="btn-danger hidden">Detener</button>
+        </div>
+        <p id="auto-status" class="status-text"></p>
+      </section>
+
+      <footer id="toast" class="toast hidden"></footer>
+    </div>
+    <script type="module" src="/src/popup/main.ts"></script>
+  </body>
+</html>

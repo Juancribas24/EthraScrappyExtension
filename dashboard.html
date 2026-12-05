@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EthraScrappy — Panel de Control</title>
+    <link rel="stylesheet" href="/src/dashboard/style.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="logo">E</div>
+          <div>
+            <h1>EthraScrappy</h1>
+            <p class="muted">Panel de Organización</p>
+          </div>
+        </div>
+
+        <nav class="nav">
+          <button class="nav-btn active" data-tab="projects">Proyectos y Textos</button>
+          <button class="nav-btn" data-tab="profiles">Perfiles / Selectores</button>
+          <button class="nav-btn" data-tab="tabs">Pestañas y Automatización</button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div id="auto-banner" class="auto-banner hidden">
+            <strong>Automatización activa</strong>
+            <span id="auto-banner-text">0/0</span>
+            <button id="banner-stop" class="btn-danger btn-sm">Detener</button>
+          </div>
+          <p class="muted small">Compatible con Chrome, Brave y Opera GX (MV3)</p>
+        </div>
+      </aside>
+
+      <main class="main">
+        <!-- TAB 1: PROJECTS -->
+        <section id="tab-projects" class="tab-panel active">
+          <div class="panel-header">
+            <div>
+              <h2>Proyectos y Textos Extraídos</h2>
+              <p class="muted">Organiza tus capturas por proyecto y expórtalas en TXT, Markdown, JSON o ZIP.</p>
+            </div>
+            <div class="row-gap">
+              <input id="new-project-name" type="text" placeholder="Nombre del nuevo proyecto..." />
+              <button id="create-project" class="btn-primary">+ Crear Proyecto</button>
+            </div>
+          </div>
+
+          <div class="projects-grid">
+            <div class="card project-list-card">
+              <h3>Proyectos</h3>
+              <div id="projects-list" class="stack"></div>
+            </div>
+
+            <div class="card items-card">
+              <div class="items-toolbar">
+                <div>
+                  <h3 id="current-project-title">Proyecto</h3>
+                  <span id="items-count" class="muted small">0 elementos</span>
+                </div>
+                <div class="row-gap wrap">
+                  <input id="search-items" type="search" placeholder="Buscar en textos..." />
+                  <button id="export-txt" class="btn-secondary btn-sm">TXT</button>
+                  <button id="export-md" class="btn-secondary btn-sm">MD</button>
+                  <button id="export-json" class="btn-secondary btn-sm">JSON</button>
+                  <button id="export-zip" class="btn-accent btn-sm">ZIP (Capítulos)</button>
+                  <button id="clear-items" class="btn-danger btn-sm">Vaciar</button>
+                </div>
+              </div>
+
+              <div class="items-split">
+                <div id="items-list" class="items-list"></div>
+                <div class="item-preview">
+                  <div class="preview-header">
+                    <h4 id="preview-title">Selecciona un elemento</h4>
+                    <div class="row-gap">
+                      <button id="copy-preview" class="btn-secondary btn-sm" disabled>Copiar Texto</button>
+                      <button id="delete-preview" class="btn-danger btn-sm" disabled>Eliminar</button>
+                    </div>
+                  </div>
+                  <a id="preview-url" class="preview-url" href="#" target="_blank" rel="noreferrer"></a>
+                  <pre id="preview-text" class="preview-text">Aquí verás el texto extraído...</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: PROFILES -->
+        <section id="tab-profiles" class="tab-panel">
+          <div class="panel-header">
+            <div>
+              <h2>Perfiles y Selectores por Sitio</h2>
+              <p class="muted">Configura qué divs extraer y qué botón seguir para automatizar cada página.</p>
+            </div>
+            <button id="new-profile" class="btn-primary">+ Nuevo Perfil</button>
+          </div>
+
+          <div id="picked-banner" class="card picked-banner hidden">
+            <div>
+              <strong>Último selector capturado en página:</strong>
+              <code id="dash-picked-selector"></code>
+            </div>
+            <div class="row-gap">
+              <button class="btn-secondary btn-sm" data-apply-picked="title">Usar en Título</button>
+              <button class="btn-secondary btn-sm" data-apply-picked="content">Usar en Contenido</button>
+              <button class="btn-secondary btn-sm" data-apply-picked="next">Usar en Siguiente</button>
+            </div>
+          </div>
+
+          <div class="profiles-grid">
+            <div class="card">
+              <h3>Perfiles Guardados</h3>
+              <div id="profiles-list" class="stack"></div>
+            </div>
+
+            <form id="profile-form" class="card form-stack">
+              <h3 id="profile-form-title">Editar Perfil</h3>
+              <input type="hidden" id="prof-id" />
+
+              <div class="form-row">
+                <label class="field">
+                  <span>Nombre del perfil</span>
+                  <input id="prof-name" type="text" required placeholder="Ej: Novela XYZ" />
+                </label>
+                <label class="field">
+                  <span>Patrón de URL (dominio o texto)</span>
+                  <input id="prof-url" type="text" required placeholder="Ej: ejemplo.com o *" />
+                </label>
+              </div>
+
+              <label class="field">
+                <span>Selector CSS de Título</span>
+                <input id="prof-title" type="text" placeholder="h1, .chapter-title" />
+              </label>
+
+              <label class="field">
+                <span>Selector CSS de Contenido (divs a extraer)</span>
+                <input id="prof-content" type="text" required placeholder="article, .chapter-content, #content" />
+              </label>
+
+              <label class="field">
+                <span>Selectores a Excluir (separados por coma)</span>
+                <input id="prof-exclude" type="text" placeholder="script, style, .ads, .watermark" />
+              </label>
+
+              <label class="field">
+                <span>Selector CSS de "Siguiente Página / Capítulo"</span>
+                <input id="prof-next" type="text" placeholder="a[rel='next'], .next-chap" />
+              </label>
+
+              <div class="form-row">
+                <label class="field">
+                  <span>Modo de extracción</span>
+                  <select id="prof-mode">
+                    <option value="paragraphs">Párrafos limpios (recomendado)</option>
+                    <option value="text">Texto plano (innerText)</option>
+                    <option value="html">HTML limpio</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Pausa entre páginas (ms)</span>
+                  <input id="prof-delay" type="number" min="300" max="30000" value="1500" />
+                </label>
+              </div>
+
+              <div class="row-gap">
+                <button type="submit" class="btn-primary">Guardar Perfil</button>
+                <button type="button" id="delete-profile" class="btn-danger">Eliminar Perfil</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- TAB 3: TABS & AUTOMATION -->
+        <section id="tab-tabs" class="tab-panel">
+          <div class="panel-header">
+            <div>
+              <h2>Pestañas Abiertas y Automatización</h2>
+              <p class="muted">Usa tus pestañas ya abiertas (incluso con sesión iniciada) para scrapear en lote o paginar automáticamente.</p>
+            </div>
+            <button id="refresh-tabs" class="btn-secondary">Actualizar Pestañas</button>
+          </div>
+
+          <div class="card form-stack">
+            <div class="form-row-3">
+              <label class="field">
+                <span>Guardar en Proyecto</span>
+                <select id="dash-project-select"></select>
+              </label>
+              <label class="field">
+                <span>Usar Perfil</span>
+                <select id="dash-profile-select"></select>
+              </label>
+              <label class="field">
+                <span>Máx. páginas (Auto)</span>
+                <input id="dash-max-pages" type="number" min="1" max="500" value="20" />
+              </label>
+            </div>
+
+            <div class="row-gap">
+              <button id="dash-scrape-selected" class="btn-primary" disabled>
+                Scrapear Pestañas Seleccionadas (0)
+              </button>
+            </div>
+
+            <div id="dash-tabs-list" class="dash-tabs-list"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="dash-toast" class="toast hidden"></div>
+    <script type="module" src="/src/dashboard/main.ts"></script>
+  </body>
+</html>
