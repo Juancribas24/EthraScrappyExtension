@@ -84,12 +84,22 @@ function extractFromDocument(profile: SiteProfile, includeHtml = false): Extract
         .filter((line) => line.length > 0);
 
       if (lines.length > 0) {
+        if (title && lines[0] === title) {
+          lines.shift();
+        }
         text = lines.join('\n\n');
       } else {
         text = normalizeWhitespace(clone.innerText ?? clone.textContent ?? '');
       }
     } else {
       text = normalizeWhitespace(clone.innerText ?? clone.textContent ?? '');
+    }
+
+    if (profile.extractMode !== 'html' && title) {
+      const split = text.split('\n');
+      if (split[0]?.trim() === title) {
+        text = split.slice(1).join('\n').trim();
+      }
     }
 
     let nextUrl: string | null = null;

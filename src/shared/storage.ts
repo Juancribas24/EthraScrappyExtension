@@ -45,7 +45,7 @@ export const KAKAO_PROFILE: SiteProfile = {
   urlPattern: 'page.kakao.com',
   titleSelector: '.DC2CN h1, .DC2CN .txt0, h1',
   contentSelector: '.DC2CN',
-  excludeSelectors: ['script', 'style', 'h1.txt0'],
+  excludeSelectors: ['script', 'style'],
   nextSelector: 'button[aria-disabled="false"]:has(img[alt="다음 페이지"])',
   extractMode: 'paragraphs',
   delayMs: 1200,
