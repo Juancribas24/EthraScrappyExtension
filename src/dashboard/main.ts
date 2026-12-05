@@ -113,6 +113,8 @@ async function loadProjectsView(): Promise<void> {
 
   const activeProj = allProjects.find((p) => p.id === currentProjectId);
   document.getElementById('current-project-title')!.textContent = activeProj?.name ?? 'Proyecto';
+  (document.getElementById('project-url-match') as HTMLInputElement).value =
+    activeProj?.urlMatch ?? '';
 
   projectItems = await getItems(currentProjectId);
   renderItemsList();
@@ -192,6 +194,16 @@ function escapeHtml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+document.getElementById('save-project-match')!.addEventListener('click', async () => {
+  const proj = allProjects.find((p) => p.id === currentProjectId);
+  if (!proj) return;
+  const raw = (document.getElementById('project-url-match') as HTMLInputElement).value.trim();
+  const normalized = raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  await saveProject({ ...proj, urlMatch: normalized, updatedAt: Date.now() });
+  toast(normalized ? `URL vinculada: ${normalized}` : 'Vínculo de URL eliminado.');
+  await loadProjectsView();
+});
 
 document.getElementById('search-items')!.addEventListener('input', renderItemsList);
 
@@ -434,7 +446,7 @@ async function loadTabSelects(): Promise<void> {
   ]);
 
   const projSel = document.getElementById('dash-project-select') as HTMLSelectElement;
-  projSel.innerHTML = '';
+  projSel.innerHTML = '<option value="auto">Auto-carpeta por URL</option>';
   for (const p of projects) {
     const opt = document.createElement('option');
     opt.value = p.id;

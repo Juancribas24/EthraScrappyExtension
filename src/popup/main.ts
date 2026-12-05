@@ -58,6 +58,11 @@ async function loadSelectors(): Promise<void> {
   ]);
 
   projectSelect.innerHTML = '';
+  const autoProjOpt = document.createElement('option');
+  autoProjOpt.value = 'auto';
+  autoProjOpt.textContent = 'Auto-carpeta por URL';
+  projectSelect.appendChild(autoProjOpt);
+
   for (const p of projects) {
     const opt = document.createElement('option');
     opt.value = p.id;
@@ -155,7 +160,9 @@ function renderAutomation(state: AutomationState): void {
 }
 
 projectSelect.addEventListener('change', async () => {
-  await setActiveProjectId(projectSelect.value);
+  if (projectSelect.value !== 'auto') {
+    await setActiveProjectId(projectSelect.value);
+  }
 });
 
 openDashboardBtn.addEventListener('click', () => {
@@ -284,16 +291,18 @@ createLinkBtn.addEventListener('click', async () => {
 
 linkExistingBtn.addEventListener('click', async () => {
   if (!currentSuggestedMatch) return;
+  if (projectSelect.value === 'auto') {
+    showToast('Elige una carpeta arriba o pulsa Crear.', true);
+    return;
+  }
   const projects = await getProjects();
   const target = projects.find((p) => p.id === projectSelect.value);
   if (!target) return;
   const updated: ScrapeProject = {
     ...target,
-    urlMatch: target.urlMatch ? `${target.urlMatch}` : currentSuggestedMatch,
+    urlMatch: currentSuggestedMatch,
     updatedAt: Date.now(),
   };
-  // If already had a different match, replace with the new page match so this page auto-selects it
-  updated.urlMatch = currentSuggestedMatch;
   await saveProject(updated);
   newPageBox.classList.add('hidden');
   showToast(`Página vinculada a "${target.name}".`);

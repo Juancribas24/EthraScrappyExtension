@@ -168,9 +168,14 @@ export function suggestUrlMatch(rawUrl: string): string {
 export async function matchProjectForUrl(url: string): Promise<ScrapeProject | null> {
   const projects = await getProjects();
   const lower = url.toLowerCase();
-  const matches = projects.filter(
-    (p) => p.urlMatch && p.urlMatch.trim().length > 0 && lower.includes(p.urlMatch.trim().toLowerCase()),
-  );
+  const matches = projects.filter((p) => {
+    const pattern = p.urlMatch?.trim().toLowerCase();
+    if (!pattern) return false;
+    const idx = lower.indexOf(pattern);
+    if (idx === -1) return false;
+    const nextChar = lower[idx + pattern.length];
+    return !nextChar || nextChar === '/' || nextChar === '?' || nextChar === '#' || pattern.endsWith('/');
+  });
   if (matches.length === 0) return null;
   matches.sort((a, b) => (b.urlMatch?.length ?? 0) - (a.urlMatch?.length ?? 0));
   return matches[0];

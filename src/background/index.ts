@@ -2,9 +2,11 @@ import {
   DEFAULT_PROFILE,
   INITIAL_AUTOMATION_STATE,
   addItem,
+  getActiveProjectId,
   getAutomationState,
   getProfiles,
   matchProfileForUrl,
+  matchProjectForUrl,
   setAutomationState,
   setLastPickedSelector,
 } from '../shared/storage';
@@ -35,6 +37,15 @@ async function resolveProfile(profileId: string, url: string): Promise<SiteProfi
   return profiles.find((p) => p.id === profileId) ?? DEFAULT_PROFILE;
 }
 
+async function resolveProjectId(projectId: string, url: string): Promise<string> {
+  if (projectId === 'auto') {
+    const matched = await matchProjectForUrl(url);
+    if (matched) return matched.id;
+    return getActiveProjectId();
+  }
+  return projectId;
+}
+
 async function scrapeSingleTab(
   tabId: number,
   projectId: string,
@@ -48,6 +59,7 @@ async function scrapeSingleTab(
 
   await ensureContentScript(tabId);
   const profile = await resolveProfile(profileId, tab.url);
+  const resolvedProjectId = await resolveProjectId(projectId, tab.url);
 
   const result = (await chrome.tabs.sendMessage(tabId, {
     type: 'EXTRACT_PAGE',
@@ -60,7 +72,7 @@ async function scrapeSingleTab(
   }
 
   await addItem({
-    projectId,
+    projectId: resolvedProjectId,
     profileId: profile.id,
     url: result.url,
     title: result.title,
@@ -181,8 +193,9 @@ async function runAutomation(
         visitedUrls.add(currentUrl);
         consecutiveSameContent = 0;
 
+        const resolvedProjectId = await resolveProjectId(projectId, currentUrl);
         await addItem({
-          projectId,
+          projectId: resolvedProjectId,
           profileId: profile.id,
           url: result.url,
           title: result.title,
