@@ -52,12 +52,17 @@ body {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--accent), var(--violet));
+  background: #ffffff;
+  padding: 4px;
   display: grid;
   place-items: center;
-  font-weight: 800;
-  font-size: 18px;
-  color: #fff;
+  overflow: hidden;
+}
+
+.logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .brand h1 {

@@ -5,9 +5,8 @@
   "description": "EthraScrappy: Chromium extension (Chrome, Brave, Opera GX) for organized DOM scraping, open-tab extraction, and multi-page automation.",
   "type": "module",
   "scripts": {
-    "gen-icons": "node scripts/gen-icons.mjs",
     "dev": "vite build --watch",
-    "build": "node scripts/gen-icons.mjs && tsc --noEmit && vite build && node scripts/build-scripts.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/build-scripts.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
