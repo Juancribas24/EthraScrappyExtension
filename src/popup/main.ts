@@ -7,6 +7,10 @@ import {
   writeChapterToFolder,
 } from '../shared/fsStore';
 import {
+  getWriterHealth,
+  scanWriterFolder,
+} from '../shared/writerClient';
+import {
   getActiveProjectId,
   getAppSettings,
   getAutomationState,
@@ -197,6 +201,23 @@ async function refreshFolderStatus(): Promise<void> {
     const projects = await getProjects();
     const proj = projects.find((p) => p.id === projId);
     if (proj?.folderSubpath) {
+      const health = await getWriterHealth();
+      if (health.online) {
+        const scan = await scanWriterFolder(proj.folderSubpath);
+        if (scan?.ok && scan.exists) {
+          if (scan.nextNum !== proj.nextChapter || scan.prefix !== proj.chapterPrefix) {
+            await saveProject({
+              ...proj,
+              nextChapter: scan.nextNum,
+              chapterPrefix: scan.prefix,
+            });
+          }
+          const nextFile = formatChapterFilename(scan.nextNum, scan.prefix);
+          folderStatusText.textContent = `⚡ ${proj.folderSubpath}/${nextFile}`;
+          folderActionBtn.textContent = 'Editar';
+          return;
+        }
+      }
       const nextFile = formatChapterFilename(proj.nextChapter ?? 1, proj.chapterPrefix ?? 'capitulo_');
       folderStatusText.textContent = `⬇ ${proj.folderSubpath}/${nextFile}`;
       folderActionBtn.textContent = 'Editar';
@@ -285,16 +306,25 @@ scrapeCurrentBtn.addEventListener('click', async () => {
       ok: boolean;
       projectId?: string;
       title?: string;
+      savedLocally?: string;
       result?: ExtractResult;
       error?: string;
     };
 
     if (res.ok && res.result) {
-      const savedFile = res.projectId
-        ? await tryWriteToAssignedFolder(res.projectId, res.result.title, res.result.text)
-        : null;
+      let msgText = `Guardado: ${res.title}`;
+      if (res.savedLocally) {
+        msgText = `Guardado directo: ${res.savedLocally}`;
+      } else if (res.projectId) {
+        const savedFile = await tryWriteToAssignedFolder(
+          res.projectId,
+          res.result.title,
+          res.result.text,
+        );
+        if (savedFile) msgText = `Guardado: ${savedFile}`;
+      }
       await refreshFolderStatus();
-      showToast(savedFile ? `Guardado: ${savedFile}` : `Guardado: ${res.title}`);
+      showToast(msgText);
     } else {
       showToast(res.error ?? 'Error al scrapear', true);
     }
@@ -314,14 +344,16 @@ scrapeSelectedBtn.addEventListener('click', async () => {
       profileId: profileSelect.value,
     } satisfies RuntimeMessage)) as {
       ok: boolean;
-      results: Array<{ ok: boolean; projectId?: string; result?: ExtractResult }>;
+      results: Array<{ ok: boolean; projectId?: string; savedLocally?: string; result?: ExtractResult }>;
     };
     let okCount = 0;
     let fileCount = 0;
     for (const r of res.results) {
       if (r.ok && r.result) {
         okCount++;
-        if (r.projectId) {
+        if (r.savedLocally) {
+          fileCount++;
+        } else if (r.projectId) {
           const saved = await tryWriteToAssignedFolder(r.projectId, r.result.title, r.result.text);
           if (saved) fileCount++;
         }

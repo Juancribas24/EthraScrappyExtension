@@ -28,6 +28,10 @@ import {
   setActiveProjectId,
   uid,
 } from '../shared/storage';
+import {
+  getWriterHealth,
+  setWriterBaseDir,
+} from '../shared/writerClient';
 import type {
   ChapterPrefix,
   RuntimeMessage,
@@ -798,7 +802,33 @@ async function loadAppSettingsUi(): Promise<void> {
   skipEl.onchange = persist;
   flatEl.onchange = persist;
   zipEl.onchange = persist;
+
+  await refreshWriterStatus();
 }
+
+async function refreshWriterStatus(): Promise<void> {
+  const statusEl = document.getElementById('writer-status')!;
+  const dirInput = document.getElementById('writer-base-dir') as HTMLInputElement;
+  const health = await getWriterHealth();
+  if (health.online) {
+    statusEl.textContent = '🟢 Escritor Local conectado (guarda directo sin preguntar)';
+    if (health.baseDir) dirInput.value = health.baseDir;
+  } else {
+    statusEl.textContent = '⚪ Escritor Local desconectado (abre start-writer.bat o npm run writer)';
+  }
+}
+
+document.getElementById('save-writer-dir')!.addEventListener('click', async () => {
+  const dir = (document.getElementById('writer-base-dir') as HTMLInputElement).value.trim();
+  if (!dir) return;
+  const res = await setWriterBaseDir(dir);
+  if (res.ok) {
+    toast(`Ruta raíz guardada: ${res.baseDir}`);
+    await refreshWriterStatus();
+  } else {
+    toast(res.error ?? 'Abre start-writer.bat primero.', true);
+  }
+});
 
 document.getElementById('clear-all-history')!.addEventListener('click', async () => {
   await clearAllItems();

@@ -58,22 +58,29 @@
             </div>
           </div>
 
-          <div class="card row-gap wrap" style="justify-content: space-between;">
-            <div class="row-gap wrap">
-              <label class="row-gap small">
-                <input id="set-skip-history" type="checkbox" />
-                <span>No guardar copia en navegador (ahorrar espacio)</span>
-              </label>
-              <label class="row-gap small">
-                <input id="set-flat-name" type="checkbox" />
-                <span>Descargar solo como <code>N.md</code> (sin subcarpeta)</span>
-              </label>
-              <label class="row-gap small">
-                <input id="set-auto-zip" type="checkbox" />
-                <span>Auto-Paginar en 1 solo <code>.zip</code></span>
-              </label>
+          <div class="card form-stack">
+            <div class="row-gap wrap" style="justify-content: space-between;">
+              <div class="row-gap wrap">
+                <label class="row-gap small">
+                  <input id="set-skip-history" type="checkbox" />
+                  <span>No guardar copia en navegador (ahorrar espacio)</span>
+                </label>
+                <label class="row-gap small">
+                  <input id="set-flat-name" type="checkbox" />
+                  <span>Descargar solo como <code>N.md</code> (sin subcarpeta)</span>
+                </label>
+                <label class="row-gap small">
+                  <input id="set-auto-zip" type="checkbox" />
+                  <span>Auto-Paginar en 1 solo <code>.zip</code></span>
+                </label>
+              </div>
+              <button id="clear-all-history" class="btn-danger btn-sm">Vaciar historial del navegador</button>
             </div>
-            <button id="clear-all-history" class="btn-danger btn-sm">Vaciar historial del navegador</button>
+            <div class="row-gap wrap">
+              <span id="writer-status" class="small muted">Escritor Local: comprobando...</span>
+              <input id="writer-base-dir" type="text" style="flex: 1; min-width: 260px;" placeholder="Ruta raíz de novelas (ej: C:\Users\...\Raws)" />
+              <button id="save-writer-dir" class="btn-primary btn-sm">Guardar Ruta Raíz</button>
+            </div>
           </div>
 
           <div class="projects-grid">
