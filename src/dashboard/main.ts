@@ -32,6 +32,7 @@ import {
 } from '../shared/storage';
 import type {
   ChapterPrefix,
+  NumberingMode,
   RuntimeMessage,
   ScrapeProject,
   ScrapedItem,
@@ -146,6 +147,8 @@ async function loadProjectsView(): Promise<void> {
   );
   (document.getElementById('project-chapter-prefix') as HTMLSelectElement).value =
     activeProj?.chapterPrefix ?? 'capitulo_';
+  (document.getElementById('project-numbering-mode') as HTMLSelectElement).value =
+    activeProj?.numberingMode ?? 'auto';
 
   await refreshDashFolderStatus();
   projectItems = await getItems(currentProjectId);
@@ -268,12 +271,15 @@ document.getElementById('save-project-match')!.addEventListener('click', async (
   );
   const chapterPrefix = (document.getElementById('project-chapter-prefix') as HTMLSelectElement)
     .value as ChapterPrefix;
+  const numberingMode = (document.getElementById('project-numbering-mode') as HTMLSelectElement)
+    .value as NumberingMode;
   await saveProject({
     ...proj,
     urlMatch: normalized,
     folderSubpath: sub || undefined,
     nextChapter: nextCap,
     chapterPrefix,
+    numberingMode,
     updatedAt: Date.now(),
   });
   toast('Configuración de carpeta guardada.');
@@ -995,6 +1001,7 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
         msg.text,
         undefined,
         proj?.chapterPrefix ?? 'capitulo_',
+        proj,
       );
       await loadProjectsView();
       sendResponse({ ok: true });

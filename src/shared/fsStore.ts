@@ -1,5 +1,5 @@
 import { getAppSettings, saveProject } from './storage';
-import type { ChapterPrefix, ScrapeProject } from './types';
+import type { ChapterPrefix, NumberingMode, ScrapeProject } from './types';
 
 const DB_NAME = 'ethra_scrappy_fs';
 const STORE_NAME = 'dir_handles';
@@ -183,23 +183,72 @@ export async function getNextChapterNumber(handle: FileSystemDirectoryHandle): P
   return nextNum;
 }
 
+export function makeChapterFingerprint(title: string, text: string): string {
+  return `${title.trim()}::${text.trim().length}::${text.trim().slice(0, 120)}`;
+}
+
+export function resolveChapterNumber(params: {
+  title: string;
+  text: string;
+  nextNumInFolder: number;
+  maxNumInFolder: number;
+  numberingMode?: NumberingMode;
+  lastFingerprint?: string;
+  lastWrittenNum?: number;
+  forcedNumber?: number;
+}): { num: number; fingerprint: string } {
+  const fp = makeChapterFingerprint(params.title, params.text);
+  if (params.forcedNumber) {
+    return { num: params.forcedNumber, fingerprint: fp };
+  }
+  if (params.lastFingerprint && params.lastFingerprint === fp && params.lastWrittenNum) {
+    return { num: params.lastWrittenNum, fingerprint: fp };
+  }
+  if (params.numberingMode !== 'sequence') {
+    const titleNum = extractChapterNumberFromTitle(params.title);
+    if (titleNum !== null && (params.maxNumInFolder === 0 || titleNum >= params.maxNumInFolder)) {
+      return { num: titleNum, fingerprint: fp };
+    }
+  }
+  return { num: params.nextNumInFolder, fingerprint: fp };
+}
+
 export async function writeChapterToFolder(
   handle: FileSystemDirectoryHandle,
   title: string,
   text: string,
   forcedNumber?: number,
   fallbackPrefix: ChapterPrefix = 'capitulo_',
-): Promise<{ filename: string; number: number }> {
+  project?: ScrapeProject,
+): Promise<{ filename: string; number: number; fingerprint: string; prefix: ChapterPrefix }> {
   const info = await getNextChapterInfo(handle, fallbackPrefix);
-  const titleNum = extractChapterNumberFromTitle(title);
-  const num = forcedNumber ?? titleNum ?? info.nextNum;
+  const { num, fingerprint } = resolveChapterNumber({
+    title,
+    text,
+    nextNumInFolder: info.nextNum,
+    maxNumInFolder: info.maxNum,
+    numberingMode: project?.numberingMode,
+    lastFingerprint: project?.lastFingerprint,
+    lastWrittenNum: project?.lastWrittenNum,
+    forcedNumber,
+  });
   const prefix = info.maxNum > 0 ? info.prefix : fallbackPrefix;
   const filename = formatChapterFilename(num, prefix);
   const fileHandle = await handle.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
   await writable.write(`${title.trim()}\n\n${text.trim()}\n`);
   await writable.close();
-  return { filename, number: num };
+  if (project) {
+    await saveProject({
+      ...project,
+      nextChapter: Math.max(info.nextNum, num + 1),
+      chapterPrefix: prefix,
+      lastFingerprint: fingerprint,
+      lastWrittenNum: num,
+      updatedAt: Date.now(),
+    });
+  }
+  return { filename, number: num, fingerprint, prefix };
 }
 
 export function sanitizeSubfolder(name: string): string {
@@ -217,8 +266,16 @@ export async function downloadChapterToSubfolder(
   text: string,
 ): Promise<{ filename: string; number: number }> {
   const settings = await getAppSettings();
-  const titleNum = extractChapterNumberFromTitle(title);
-  const num = Math.max(1, titleNum ?? project.nextChapter ?? 1);
+  const baseNext = Math.max(1, project.nextChapter ?? 1);
+  const { num, fingerprint } = resolveChapterNumber({
+    title,
+    text,
+    nextNumInFolder: baseNext,
+    maxNumInFolder: baseNext - 1,
+    numberingMode: project.numberingMode,
+    lastFingerprint: project.lastFingerprint,
+    lastWrittenNum: project.lastWrittenNum,
+  });
   const prefix: ChapterPrefix = project.chapterPrefix ?? 'capitulo_';
   const sub = sanitizeSubfolder(project.folderSubpath || project.name || 'novela');
   const chapterFile = formatChapterFilename(num, prefix);
@@ -235,7 +292,9 @@ export async function downloadChapterToSubfolder(
 
   await saveProject({
     ...project,
-    nextChapter: num + 1,
+    nextChapter: Math.max(baseNext, num + 1),
+    lastFingerprint: fingerprint,
+    lastWrittenNum: num,
     updatedAt: Date.now(),
   });
 

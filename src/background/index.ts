@@ -259,7 +259,12 @@ async function runAutomation(
 
         if (settings.autoZipOnFinish) {
           const baseNum = Math.max(1, proj?.nextChapter ?? 1);
-          const capNum = extractChapterNumberFromTitle(result.title) ?? baseNum + zipBatch.length;
+          const titleNum = extractChapterNumberFromTitle(result.title);
+          const canUseTitle =
+            proj?.numberingMode !== 'sequence' &&
+            titleNum !== null &&
+            (baseNum <= 1 || titleNum >= baseNum - 1);
+          const capNum = canUseTitle ? titleNum : baseNum + zipBatch.length;
           const chapterFile = formatChapterFilename(capNum, proj?.chapterPrefix ?? 'capitulo_');
           zipBatch.push({
             filename: chapterFile,
@@ -274,6 +279,7 @@ async function runAutomation(
               result.text,
               undefined,
               proj?.chapterPrefix ?? 'capitulo_',
+              proj,
             );
             wroteDirect = true;
           } catch {

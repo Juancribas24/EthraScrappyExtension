@@ -249,6 +249,7 @@ async function tryWriteToAssignedFolder(
         text,
         undefined,
         proj?.chapterPrefix ?? 'capitulo_',
+        proj,
       );
       return `${written.filename} (${handle.name})`;
     }

@@ -14,6 +14,7 @@ export interface SiteProfile {
 }
 
 export type ChapterPrefix = 'capitulo_' | '';
+export type NumberingMode = 'auto' | 'sequence';
 
 export interface AppSettings {
   skipBrowserHistory: boolean;
@@ -29,6 +30,9 @@ export interface ScrapeProject {
   folderSubpath?: string;
   nextChapter?: number;
   chapterPrefix?: ChapterPrefix;
+  numberingMode?: NumberingMode;
+  lastFingerprint?: string;
+  lastWrittenNum?: number;
   createdAt: number;
   updatedAt: number;
 }
