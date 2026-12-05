@@ -51,7 +51,13 @@ async function scrapeSingleTab(
   projectId: string,
   profileId: string,
   includeHtml = false,
-): Promise<{ ok: boolean; title?: string; error?: string; result?: ExtractResult }> {
+): Promise<{
+  ok: boolean;
+  projectId?: string;
+  title?: string;
+  error?: string;
+  result?: ExtractResult;
+}> {
   const tab = await chrome.tabs.get(tabId);
   if (!tab.url || /^(chrome|edge|opera|brave|about):/i.test(tab.url)) {
     return { ok: false, error: 'No se puede hacer scraping en páginas internas del navegador.' };
@@ -81,7 +87,7 @@ async function scrapeSingleTab(
     nextUrl: result.nextUrl,
   });
 
-  return { ok: true, title: result.title, result };
+  return { ok: true, projectId: resolvedProjectId, title: result.title, result };
 }
 
 function waitForTabComplete(tabId: number, timeoutMs = 20000): Promise<void> {
@@ -282,11 +288,25 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
 
   if (msg.type === 'SCRAPE_SELECTED_TABS') {
     (async () => {
-      const results: Array<{ tabId: number; ok: boolean; title?: string; error?: string }> = [];
+      const results: Array<{
+        tabId: number;
+        ok: boolean;
+        projectId?: string;
+        title?: string;
+        result?: ExtractResult;
+        error?: string;
+      }> = [];
       for (const tabId of msg.tabIds) {
         try {
           const res = await scrapeSingleTab(tabId, msg.projectId, msg.profileId, msg.includeHtml);
-          results.push({ tabId, ok: res.ok, title: res.title, error: res.error });
+          results.push({
+            tabId,
+            ok: res.ok,
+            projectId: res.projectId,
+            title: res.title,
+            result: res.result,
+            error: res.error,
+          });
         } catch (err) {
           results.push({ tabId, ok: false, error: String(err) });
         }

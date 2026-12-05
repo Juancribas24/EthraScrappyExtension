@@ -1,5 +1,13 @@
 import JSZip from 'jszip';
 import {
+  checkWritePermission,
+  getNextChapterNumber,
+  getProjectDirHandle,
+  removeProjectDirHandle,
+  saveProjectDirHandle,
+  writeChapterToFolder,
+} from '../shared/fsStore';
+import {
   clearProjectItems,
   deleteItem,
   deleteProfile,
@@ -116,8 +124,28 @@ async function loadProjectsView(): Promise<void> {
   (document.getElementById('project-url-match') as HTMLInputElement).value =
     activeProj?.urlMatch ?? '';
 
+  await refreshDashFolderStatus();
   projectItems = await getItems(currentProjectId);
   renderItemsList();
+}
+
+async function refreshDashFolderStatus(): Promise<void> {
+  const statusEl = document.getElementById('dash-folder-status')!;
+  const unassignBtn = document.getElementById('unassign-folder')!;
+  const handle = await getProjectDirHandle(currentProjectId);
+  if (!handle) {
+    statusEl.textContent = 'Sin carpeta PC';
+    unassignBtn.classList.add('hidden');
+    return;
+  }
+  unassignBtn.classList.remove('hidden');
+  const granted = await checkWritePermission(handle, false);
+  if (!granted) {
+    statusEl.textContent = `📁 ${handle.name} (clic en Asignar para dar permiso)`;
+    return;
+  }
+  const nextNum = await getNextChapterNumber(handle);
+  statusEl.textContent = `📁 ${handle.name} · Próx: capitulo_${nextNum}.md`;
 }
 
 function renderItemsList(): void {
@@ -203,6 +231,35 @@ document.getElementById('save-project-match')!.addEventListener('click', async (
   await saveProject({ ...proj, urlMatch: normalized, updatedAt: Date.now() });
   toast(normalized ? `URL vinculada: ${normalized}` : 'Vínculo de URL eliminado.');
   await loadProjectsView();
+});
+
+document.getElementById('assign-folder')!.addEventListener('click', async () => {
+  const picker = (
+    window as unknown as {
+      showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<FileSystemDirectoryHandle>;
+    }
+  ).showDirectoryPicker;
+  if (!picker) {
+    toast('Tu navegador no soporta File System Access API.', true);
+    return;
+  }
+  try {
+    const handle = await picker({ mode: 'readwrite' });
+    await saveProjectDirHandle(currentProjectId, handle);
+    const nextNum = await getNextChapterNumber(handle);
+    await refreshDashFolderStatus();
+    toast(`Carpeta "${handle.name}" asignada. Próximo: capitulo_${nextNum}.md`);
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError') {
+      toast('No se pudo asignar la carpeta.', true);
+    }
+  }
+});
+
+document.getElementById('unassign-folder')!.addEventListener('click', async () => {
+  await removeProjectDirHandle(currentProjectId);
+  await refreshDashFolderStatus();
+  toast('Carpeta desvinculada.');
 });
 
 document.getElementById('search-items')!.addEventListener('input', renderItemsList);
@@ -592,5 +649,24 @@ async function init(): Promise<void> {
   await pollAutomation();
   setInterval(pollAutomation, 1200);
 }
+
+// Auto-write newly scraped items (e.g. from Auto-Paginar) to assigned folder while Dashboard is open
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local' || !changes.ethra_items) return;
+  const oldList = (changes.ethra_items.oldValue as ScrapedItem[] | undefined) ?? [];
+  const newList = (changes.ethra_items.newValue as ScrapedItem[] | undefined) ?? [];
+  if (newList.length <= oldList.length) return;
+
+  const oldIds = new Set(oldList.map((i) => i.id));
+  const added = newList.filter((i) => !oldIds.has(i.id));
+  for (const item of added) {
+    const handle = await getProjectDirHandle(item.projectId);
+    if (!handle) continue;
+    const ok = await checkWritePermission(handle, false);
+    if (!ok) continue;
+    await writeChapterToFolder(handle, item.title, item.text);
+  }
+  await loadProjectsView();
+});
 
 init();

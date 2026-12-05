@@ -1,4 +1,10 @@
 import {
+  checkWritePermission,
+  getNextChapterNumber,
+  getProjectDirHandle,
+  writeChapterToFolder,
+} from '../shared/fsStore';
+import {
   getActiveProjectId,
   getAutomationState,
   getLastPickedSelector,
@@ -10,7 +16,7 @@ import {
   suggestUrlMatch,
   uid,
 } from '../shared/storage';
-import type { AutomationState, RuntimeMessage, ScrapeProject } from '../shared/types';
+import type { AutomationState, ExtractResult, RuntimeMessage, ScrapeProject } from '../shared/types';
 
 const projectSelect = document.getElementById('project-select') as HTMLSelectElement;
 const profileSelect = document.getElementById('profile-select') as HTMLSelectElement;
@@ -33,9 +39,12 @@ const newPageMatchEl = document.getElementById('new-page-match') as HTMLElement;
 const newPageNameInput = document.getElementById('new-page-name') as HTMLInputElement;
 const createLinkBtn = document.getElementById('create-link-project') as HTMLButtonElement;
 const linkExistingBtn = document.getElementById('link-existing-project') as HTMLButtonElement;
+const folderStatusText = document.getElementById('folder-status-text') as HTMLSpanElement;
+const folderActionBtn = document.getElementById('folder-action-btn') as HTMLButtonElement;
 
 const selectedTabIds = new Set<number>();
 let currentSuggestedMatch = '';
+let currentFolderNeedsPerm = false;
 
 function showToast(message: string, isError = false): void {
   toastEl.textContent = message;
@@ -159,10 +168,66 @@ function renderAutomation(state: AutomationState): void {
   }
 }
 
+async function refreshFolderStatus(): Promise<void> {
+  currentFolderNeedsPerm = false;
+  const projId = projectSelect.value;
+  if (!projId || projId === 'auto') {
+    folderStatusText.textContent = 'Modo Auto: usará la carpeta asignada de cada URL';
+    folderActionBtn.textContent = 'Panel ↗';
+    return;
+  }
+
+  const handle = await getProjectDirHandle(projId);
+  if (!handle) {
+    folderStatusText.textContent = 'Sin carpeta PC asignada';
+    folderActionBtn.textContent = 'Asignar en Panel';
+    return;
+  }
+
+  const granted = await checkWritePermission(handle, false);
+  if (!granted) {
+    currentFolderNeedsPerm = true;
+    folderStatusText.textContent = `📁 ${handle.name} (requiere permiso)`;
+    folderActionBtn.textContent = 'Dar permiso';
+    return;
+  }
+
+  const nextNum = await getNextChapterNumber(handle);
+  folderStatusText.textContent = `📁 ${handle.name} · Próx: capitulo_${nextNum}.md`;
+  folderActionBtn.textContent = 'Cambiar';
+}
+
+async function tryWriteToAssignedFolder(
+  projectId: string,
+  title: string,
+  text: string,
+): Promise<string | null> {
+  const handle = await getProjectDirHandle(projectId);
+  if (!handle) return null;
+  const granted = await checkWritePermission(handle, true);
+  if (!granted) return null;
+  const written = await writeChapterToFolder(handle, title, text);
+  return `${written.filename} (${handle.name})`;
+}
+
+folderActionBtn.addEventListener('click', async () => {
+  const projId = projectSelect.value;
+  if (currentFolderNeedsPerm && projId && projId !== 'auto') {
+    const handle = await getProjectDirHandle(projId);
+    if (handle) {
+      await checkWritePermission(handle, true);
+      await refreshFolderStatus();
+      return;
+    }
+  }
+  chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
+});
+
 projectSelect.addEventListener('change', async () => {
   if (projectSelect.value !== 'auto') {
     await setActiveProjectId(projectSelect.value);
   }
+  await refreshFolderStatus();
 });
 
 openDashboardBtn.addEventListener('click', () => {
@@ -182,10 +247,20 @@ scrapeCurrentBtn.addEventListener('click', async () => {
       tabId: active.id,
       projectId: projectSelect.value,
       profileId: profileSelect.value,
-    } satisfies RuntimeMessage)) as { ok: boolean; title?: string; error?: string };
+    } satisfies RuntimeMessage)) as {
+      ok: boolean;
+      projectId?: string;
+      title?: string;
+      result?: ExtractResult;
+      error?: string;
+    };
 
-    if (res.ok) {
-      showToast(`Guardado: ${res.title}`);
+    if (res.ok && res.result) {
+      const savedFile = res.projectId
+        ? await tryWriteToAssignedFolder(res.projectId, res.result.title, res.result.text)
+        : null;
+      await refreshFolderStatus();
+      showToast(savedFile ? `Guardado: ${savedFile}` : `Guardado: ${res.title}`);
     } else {
       showToast(res.error ?? 'Error al scrapear', true);
     }
@@ -205,10 +280,25 @@ scrapeSelectedBtn.addEventListener('click', async () => {
       profileId: profileSelect.value,
     } satisfies RuntimeMessage)) as {
       ok: boolean;
-      results: Array<{ ok: boolean }>;
+      results: Array<{ ok: boolean; projectId?: string; result?: ExtractResult }>;
     };
-    const okCount = res.results.filter((r) => r.ok).length;
-    showToast(`Scrapeadas ${okCount}/${res.results.length} pestañas.`);
+    let okCount = 0;
+    let fileCount = 0;
+    for (const r of res.results) {
+      if (r.ok && r.result) {
+        okCount++;
+        if (r.projectId) {
+          const saved = await tryWriteToAssignedFolder(r.projectId, r.result.title, r.result.text);
+          if (saved) fileCount++;
+        }
+      }
+    }
+    await refreshFolderStatus();
+    showToast(
+      fileCount > 0
+        ? `Scrapeadas ${okCount}/${res.results.length} · ${fileCount} archivos guardados en carpeta.`
+        : `Scrapeadas ${okCount}/${res.results.length} pestañas.`,
+    );
   } finally {
     updateSelectedButton();
   }
@@ -311,6 +401,7 @@ linkExistingBtn.addEventListener('click', async () => {
 async function init(): Promise<void> {
   await Promise.all([loadSelectors(), loadOpenTabs(), refreshPicked()]);
   await detectActiveTabProject();
+  await refreshFolderStatus();
   renderAutomation(await getAutomationState());
   setInterval(async () => {
     renderAutomation(await getAutomationState());
