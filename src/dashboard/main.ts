@@ -46,6 +46,8 @@ let allProfiles: SiteProfile[] = [];
 let projectItems: ScrapedItem[] = [];
 const selectedTabIds = new Set<number>();
 let pendingLinkUrl = '';
+let pendingPickProjectId = '';
+let returnTabId: number | null = null;
 
 const toastEl = document.getElementById('dash-toast') as HTMLDivElement;
 
@@ -282,8 +284,42 @@ document.getElementById('detect-folder')!.addEventListener('click', () => {
   (document.getElementById('detect-folder-input') as HTMLInputElement).click();
 });
 
+async function returnToOriginTab(): Promise<void> {
+  if (!returnTabId) return;
+  const targetId = returnTabId;
+  returnTabId = null;
+  await chrome.tabs.update(targetId, { active: true }).catch(() => undefined);
+  const current = await chrome.tabs.getCurrent().catch(() => undefined);
+  if (current?.id && current.id !== targetId) {
+    await chrome.tabs.remove(current.id).catch(() => undefined);
+  }
+}
+
 async function linkPickedDirectoryHandle(handle: FileSystemDirectoryHandle): Promise<void> {
-  const info = await getNextChapterInfo(handle);
+  const projBefore = pendingPickProjectId
+    ? allProjects.find((p) => p.id === pendingPickProjectId)
+    : undefined;
+  const info = await getNextChapterInfo(handle, projBefore?.chapterPrefix ?? 'capitulo_');
+
+  if (pendingPickProjectId && projBefore) {
+    await saveProjectDirHandle(projBefore.id, handle);
+    await saveProject({
+      ...projBefore,
+      name: projBefore.id === 'default-project' ? projBefore.name : handle.name || projBefore.name,
+      folderSubpath: handle.name,
+      nextChapter: info.nextNum,
+      chapterPrefix: info.prefix,
+      updatedAt: Date.now(),
+    });
+    pendingPickProjectId = '';
+    document.getElementById('link-url-banner')!.classList.add('hidden');
+    await loadProjectsView();
+    await loadTabSelects();
+    toast(`Carpeta "${handle.name}" asignada. Próximo: ${formatChapterFilename(info.nextNum, info.prefix)}`);
+    await returnToOriginTab();
+    return;
+  }
+
   const existing = allProjects.find(
     (p) => p.urlMatch === pendingLinkUrl || p.folderSubpath === handle.name,
   );
@@ -319,6 +355,7 @@ async function linkPickedDirectoryHandle(handle: FileSystemDirectoryHandle): Pro
   await loadTabSelects();
   const nextFile = formatChapterFilename(info.nextNum, info.prefix);
   toast(`¡Carpeta "${handle.name}" vinculada! (${info.maxNum} caps) → Próx: ${nextFile}`);
+  await returnToOriginTab();
 }
 
 type DirPickerFn = (opts?: {
@@ -357,9 +394,11 @@ document.getElementById('link-url-pick-btn')!.addEventListener('click', async ()
   }
 });
 
-document.getElementById('link-url-cancel')!.addEventListener('click', () => {
+document.getElementById('link-url-cancel')!.addEventListener('click', async () => {
   pendingLinkUrl = '';
+  pendingPickProjectId = '';
   document.getElementById('link-url-banner')!.classList.add('hidden');
+  await returnToOriginTab();
 });
 
 document.getElementById('detect-folder-input')!.addEventListener('change', async (e) => {
@@ -902,11 +941,10 @@ document.getElementById('clear-all-history')!.addEventListener('click', async ()
 async function init(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const linkUrl = params.get('linkUrl')?.trim() || '';
-  if (linkUrl) {
-    pendingLinkUrl = linkUrl;
-    document.getElementById('link-url-target')!.textContent = linkUrl;
-    document.getElementById('link-url-banner')!.classList.remove('hidden');
-  }
+  const pickProj = params.get('pickProject')?.trim() || '';
+  const retTab = Number(params.get('returnTabId') || 0);
+  returnTabId = Number.isFinite(retTab) && retTab > 0 ? retTab : null;
+
   await Promise.all([
     loadAppSettingsUi(),
     loadProjectsView(),
@@ -914,6 +952,25 @@ async function init(): Promise<void> {
     loadTabSelects(),
     loadPickedBanner(),
   ]);
+
+  if (linkUrl) {
+    pendingLinkUrl = linkUrl;
+    pendingPickProjectId = '';
+    document.getElementById('link-url-target')!.textContent = linkUrl;
+    document.getElementById('link-url-banner')!.classList.remove('hidden');
+  } else if (pickProj) {
+    const targetProj = allProjects.find((p) => p.id === pickProj);
+    if (targetProj) {
+      currentProjectId = targetProj.id;
+      await setActiveProjectId(targetProj.id);
+      await loadProjectsView();
+      pendingPickProjectId = targetProj.id;
+      pendingLinkUrl = '';
+      document.getElementById('link-url-target')!.textContent = targetProj.name;
+      document.getElementById('link-url-banner')!.classList.remove('hidden');
+    }
+  }
+
   await pollAutomation();
   setInterval(pollAutomation, 1200);
 }

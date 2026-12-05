@@ -261,6 +261,20 @@ async function tryWriteToAssignedFolder(
   return null;
 }
 
+async function openDashboardTab(params?: URLSearchParams): Promise<void> {
+  const base = chrome.runtime.getURL('dashboard.html');
+  const targetUrl = params && Array.from(params.keys()).length > 0 ? `${base}?${params.toString()}` : base;
+  const existing = await chrome.tabs.query({ url: `${base}*` });
+  if (existing.length > 0 && existing[0].id) {
+    await chrome.tabs.update(existing[0].id, { url: targetUrl, active: true });
+    if (existing[0].windowId) {
+      await chrome.windows.update(existing[0].windowId, { focused: true }).catch(() => undefined);
+    }
+    return;
+  }
+  await chrome.tabs.create({ url: targetUrl });
+}
+
 folderActionBtn.addEventListener('click', async () => {
   const projId = projectSelect.value;
   if (currentFolderNeedsPerm && projId && projId !== 'auto') {
@@ -271,7 +285,11 @@ folderActionBtn.addEventListener('click', async () => {
       return;
     }
   }
-  chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
+  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const params = new URLSearchParams();
+  if (projId && projId !== 'auto') params.set('pickProject', projId);
+  if (active?.id) params.set('returnTabId', String(active.id));
+  await openDashboardTab(params);
 });
 
 projectSelect.addEventListener('change', async () => {
@@ -283,7 +301,7 @@ projectSelect.addEventListener('change', async () => {
 });
 
 openDashboardBtn.addEventListener('click', () => {
-  chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
+  openDashboardTab();
 });
 
 scrapeCurrentBtn.addEventListener('click', async () => {
@@ -462,13 +480,15 @@ createLinkBtn.addEventListener('click', async () => {
   }
 });
 
-createAndOpenBtn.addEventListener('click', () => {
+createAndOpenBtn.addEventListener('click', async () => {
   if (!currentSuggestedMatch) return;
+  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
   const params = new URLSearchParams({
     linkUrl: currentSuggestedMatch,
     suggestedName: newPageNameInput.value.trim() || currentSuggestedMatch,
   });
-  chrome.tabs.create({ url: chrome.runtime.getURL(`dashboard.html?${params.toString()}`) });
+  if (active?.id) params.set('returnTabId', String(active.id));
+  await openDashboardTab(params);
 });
 
 popupAutoZip.addEventListener('change', async () => {
