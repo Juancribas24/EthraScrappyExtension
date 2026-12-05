@@ -54,6 +54,16 @@ export async function removeProjectDirHandle(projectId: string): Promise<void> {
   });
 }
 
+const LAST_DIR_KEY = '__last_picked_dir__';
+
+export async function saveLastDirHandle(handle: FileSystemDirectoryHandle): Promise<void> {
+  await saveProjectDirHandle(LAST_DIR_KEY, handle);
+}
+
+export async function getLastDirHandle(): Promise<FileSystemDirectoryHandle | null> {
+  return getProjectDirHandle(LAST_DIR_KEY);
+}
+
 type PermissionHandle = FileSystemDirectoryHandle & {
   queryPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
   requestPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;

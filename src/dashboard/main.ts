@@ -3,9 +3,11 @@ import {
   checkWritePermission,
   detectFolderChapters,
   formatChapterFilename,
+  getLastDirHandle,
   getNextChapterInfo,
   getProjectDirHandle,
   removeProjectDirHandle,
+  saveLastDirHandle,
   saveProjectDirHandle,
   writeChapterToFolder,
 } from '../shared/fsStore';
@@ -319,21 +321,35 @@ async function linkPickedDirectoryHandle(handle: FileSystemDirectoryHandle): Pro
   toast(`¡Carpeta "${handle.name}" vinculada! (${info.maxNum} caps) → Próx: ${nextFile}`);
 }
 
-document.getElementById('link-url-pick-btn')!.addEventListener('click', async () => {
-  const picker = (
-    window as unknown as {
-      showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<FileSystemDirectoryHandle>;
-    }
-  ).showDirectoryPicker;
+type DirPickerFn = (opts?: {
+  id?: string;
+  mode?: 'read' | 'readwrite';
+  startIn?: FileSystemDirectoryHandle | 'documents' | 'downloads';
+}) => Promise<FileSystemDirectoryHandle>;
 
-  if (!picker) {
+async function openRememberedDirPicker(): Promise<FileSystemDirectoryHandle | null> {
+  const picker = (window as unknown as { showDirectoryPicker?: DirPickerFn }).showDirectoryPicker;
+  if (!picker) return null;
+  const last = await getLastDirHandle().catch(() => null);
+  const handle = await picker({
+    id: 'ethra-novels',
+    mode: 'readwrite',
+    startIn: last ?? 'documents',
+  });
+  await saveLastDirHandle(handle);
+  return handle;
+}
+
+document.getElementById('link-url-pick-btn')!.addEventListener('click', async () => {
+  const hasPicker = 'showDirectoryPicker' in window;
+  if (!hasPicker) {
     (document.getElementById('detect-folder-input') as HTMLInputElement).click();
     return;
   }
 
   try {
-    const handle = await picker({ mode: 'readwrite' });
-    await linkPickedDirectoryHandle(handle);
+    const handle = await openRememberedDirPicker();
+    if (handle) await linkPickedDirectoryHandle(handle);
   } catch (err) {
     if ((err as Error)?.name !== 'AbortError') {
       toast('No se pudo abrir la carpeta.', true);
@@ -423,12 +439,7 @@ document.getElementById('detect-folder-input')!.addEventListener('change', async
 });
 
 document.getElementById('assign-folder')!.addEventListener('click', async () => {
-  const picker = (
-    window as unknown as {
-      showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<FileSystemDirectoryHandle>;
-    }
-  ).showDirectoryPicker;
-  if (!picker) {
+  if (!('showDirectoryPicker' in window)) {
     toast(
       'Tu navegador bloquea Carpeta PC. Si usas Brave, activa brave://flags/#file-system-access-api.',
       true,
@@ -436,7 +447,8 @@ document.getElementById('assign-folder')!.addEventListener('click', async () => 
     return;
   }
   try {
-    const handle = await picker({ mode: 'readwrite' });
+    const handle = await openRememberedDirPicker();
+    if (!handle) return;
     await saveProjectDirHandle(currentProjectId, handle);
     const proj = allProjects.find((p) => p.id === currentProjectId);
     const info = await getNextChapterInfo(handle, proj?.chapterPrefix ?? 'capitulo_');
