@@ -5,6 +5,7 @@ import {
   formatChapterFilename,
   getProjectDirHandle,
   sanitizeSubfolder,
+  writeChapterToFolder,
 } from '../shared/fsStore';
 import {
   DEFAULT_PROFILE,
@@ -21,12 +22,7 @@ import {
   setAutomationState,
   setLastPickedSelector,
 } from '../shared/storage';
-import {
-  getWriterHealth,
-  scanWriterFolder,
-  writeChapterViaLocalWriter,
-} from '../shared/writerClient';
-import type { ExtractResult, RuntimeMessage, ScrapeProject, SiteProfile } from '../shared/types';
+import type { ExtractResult, RuntimeMessage, SiteProfile } from '../shared/types';
 
 let stopRequested = false;
 
@@ -62,42 +58,6 @@ async function resolveProjectId(projectId: string, url: string): Promise<string>
   return projectId;
 }
 
-async function tryWriteWithLocalWriter(
-  proj: ScrapeProject | undefined,
-  title: string,
-  text: string,
-): Promise<{ ok: boolean; filePath?: string; filename?: string }> {
-  if (!proj) return { ok: false };
-  const folder = (proj.folderSubpath || proj.name || '').trim();
-  if (!folder) return { ok: false };
-
-  const health = await getWriterHealth();
-  if (!health.online) return { ok: false };
-
-  let nextNum = proj.nextChapter;
-  let prefix = proj.chapterPrefix;
-  if (!nextNum) {
-    const scan = await scanWriterFolder(folder);
-    if (scan?.ok) {
-      nextNum = scan.nextNum;
-      prefix = scan.prefix;
-    }
-  }
-
-  const filename = formatChapterFilename(nextNum ?? 1, prefix ?? 'capitulo_');
-  const res = await writeChapterViaLocalWriter(folder, title, text, filename);
-  if (!res?.ok) return { ok: false };
-
-  await saveProject({
-    ...proj,
-    folderSubpath: folder,
-    nextChapter: res.nextNum ?? (nextNum ?? 1) + 1,
-    chapterPrefix: res.prefix ?? prefix ?? 'capitulo_',
-    updatedAt: Date.now(),
-  });
-  return { ok: true, filePath: res.filePath, filename: res.filename };
-}
-
 async function scrapeSingleTab(
   tabId: number,
   projectId: string,
@@ -107,7 +67,6 @@ async function scrapeSingleTab(
   ok: boolean;
   projectId?: string;
   title?: string;
-  savedLocally?: string;
   error?: string;
   result?: ExtractResult;
 }> {
@@ -136,8 +95,7 @@ async function scrapeSingleTab(
     getProjectDirHandle(resolvedProjectId).catch(() => null),
   ]);
   const proj = projects.find((p) => p.id === resolvedProjectId);
-  const localRes = await tryWriteWithLocalWriter(proj, result.title, result.text);
-  const hasDirectTarget = Boolean(localRes.ok || handle || proj?.folderSubpath);
+  const hasDirectTarget = Boolean(handle || proj?.folderSubpath);
 
   if (!settings.skipBrowserHistory || !hasDirectTarget) {
     await addItem({
@@ -155,7 +113,6 @@ async function scrapeSingleTab(
     ok: true,
     projectId: resolvedProjectId,
     title: result.title,
-    savedLocally: localRes.ok ? localRes.filePath || localRes.filename : undefined,
     result,
   };
 }
@@ -283,11 +240,8 @@ async function runAutomation(
         const canUseHandle = handle
           ? await checkWritePermission(handle, false).catch(() => false)
           : false;
-        const localRes = !settings.autoZipOnFinish
-          ? await tryWriteWithLocalWriter(proj, result.title, result.text)
-          : { ok: false };
         const hasDirectTarget = Boolean(
-          localRes.ok || canUseHandle || proj?.folderSubpath || settings.autoZipOnFinish,
+          canUseHandle || proj?.folderSubpath || settings.autoZipOnFinish,
         );
 
         if (!settings.skipBrowserHistory || !hasDirectTarget) {
@@ -302,9 +256,7 @@ async function runAutomation(
           });
         }
 
-        if (localRes.ok) {
-          // Written silently to local folder via Local Writer
-        } else if (settings.autoZipOnFinish) {
+        if (settings.autoZipOnFinish) {
           const baseNum = Math.max(1, proj?.nextChapter ?? 1);
           const capNum = baseNum + zipBatch.length;
           const chapterFile = formatChapterFilename(capNum, proj?.chapterPrefix ?? 'capitulo_');
@@ -312,16 +264,29 @@ async function runAutomation(
             filename: chapterFile,
             content: `${result.title.trim()}\n\n${result.text.trim()}\n`,
           });
-        } else if (canUseHandle) {
-          const written = await chrome.runtime
-            .sendMessage({
-              type: 'WRITE_TO_FOLDER',
-              projectId: resolvedProjectId,
-              title: result.title,
-              text: result.text,
-            } satisfies RuntimeMessage)
-            .catch(() => ({ ok: false }));
-          if (!written?.ok && proj?.folderSubpath) {
+        } else if (canUseHandle && handle) {
+          let wroteDirect = false;
+          try {
+            await writeChapterToFolder(
+              handle,
+              result.title,
+              result.text,
+              undefined,
+              proj?.chapterPrefix ?? 'capitulo_',
+            );
+            wroteDirect = true;
+          } catch {
+            const msgRes = await chrome.runtime
+              .sendMessage({
+                type: 'WRITE_TO_FOLDER',
+                projectId: resolvedProjectId,
+                title: result.title,
+                text: result.text,
+              } satisfies RuntimeMessage)
+              .catch(() => ({ ok: false }));
+            wroteDirect = Boolean(msgRes?.ok);
+          }
+          if (!wroteDirect && proj?.folderSubpath) {
             await downloadChapterToSubfolder(proj, result.title, result.text);
           }
         } else if (proj?.folderSubpath) {
@@ -435,7 +400,6 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
         ok: boolean;
         projectId?: string;
         title?: string;
-        savedLocally?: string;
         result?: ExtractResult;
         error?: string;
       }> = [];
@@ -447,7 +411,6 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
             ok: res.ok,
             projectId: res.projectId,
             title: res.title,
-            savedLocally: res.savedLocally,
             result: res.result,
             error: res.error,
           });

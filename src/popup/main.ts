@@ -7,10 +7,6 @@ import {
   writeChapterToFolder,
 } from '../shared/fsStore';
 import {
-  getWriterHealth,
-  scanWriterFolder,
-} from '../shared/writerClient';
-import {
   getActiveProjectId,
   getAppSettings,
   getAutomationState,
@@ -201,28 +197,11 @@ async function refreshFolderStatus(): Promise<void> {
     const projects = await getProjects();
     const proj = projects.find((p) => p.id === projId);
     if (proj?.folderSubpath) {
-      const health = await getWriterHealth();
-      if (health.online) {
-        const scan = await scanWriterFolder(proj.folderSubpath);
-        if (scan?.ok && scan.exists) {
-          if (scan.nextNum !== proj.nextChapter || scan.prefix !== proj.chapterPrefix) {
-            await saveProject({
-              ...proj,
-              nextChapter: scan.nextNum,
-              chapterPrefix: scan.prefix,
-            });
-          }
-          const nextFile = formatChapterFilename(scan.nextNum, scan.prefix);
-          folderStatusText.textContent = `⚡ ${proj.folderSubpath}/${nextFile}`;
-          folderActionBtn.textContent = 'Editar';
-          return;
-        }
-      }
       const nextFile = formatChapterFilename(proj.nextChapter ?? 1, proj.chapterPrefix ?? 'capitulo_');
       folderStatusText.textContent = `⬇ ${proj.folderSubpath}/${nextFile}`;
-      folderActionBtn.textContent = 'Editar';
+      folderActionBtn.textContent = 'Asignar PC';
     } else {
-      folderStatusText.textContent = 'Sin carpeta asignada';
+      folderStatusText.textContent = 'Sin carpeta PC asignada';
       folderActionBtn.textContent = 'Asignar en Panel';
     }
     return;
@@ -236,7 +215,9 @@ async function refreshFolderStatus(): Promise<void> {
     return;
   }
 
-  const info = await getNextChapterInfo(handle);
+  const projects = await getProjects();
+  const proj = projects.find((p) => p.id === projId);
+  const info = await getNextChapterInfo(handle, proj?.chapterPrefix ?? 'capitulo_');
   folderStatusText.textContent = `📁 ${handle.name} · Próx: ${formatChapterFilename(info.nextNum, info.prefix)}`;
   folderActionBtn.textContent = 'Cambiar';
 }
@@ -246,17 +227,26 @@ async function tryWriteToAssignedFolder(
   title: string,
   text: string,
 ): Promise<string | null> {
-  const handle = await getProjectDirHandle(projectId);
+  const [handle, projects] = await Promise.all([
+    getProjectDirHandle(projectId),
+    getProjects(),
+  ]);
+  const proj = projects.find((p) => p.id === projectId);
+
   if (handle) {
     const granted = await checkWritePermission(handle, true);
     if (granted) {
-      const written = await writeChapterToFolder(handle, title, text);
+      const written = await writeChapterToFolder(
+        handle,
+        title,
+        text,
+        undefined,
+        proj?.chapterPrefix ?? 'capitulo_',
+      );
       return `${written.filename} (${handle.name})`;
     }
   }
 
-  const projects = await getProjects();
-  const proj = projects.find((p) => p.id === projectId);
   if (proj?.folderSubpath) {
     const dl = await downloadChapterToSubfolder(proj, title, text);
     return dl.filename;
@@ -312,19 +302,11 @@ scrapeCurrentBtn.addEventListener('click', async () => {
     };
 
     if (res.ok && res.result) {
-      let msgText = `Guardado: ${res.title}`;
-      if (res.savedLocally) {
-        msgText = `Guardado directo: ${res.savedLocally}`;
-      } else if (res.projectId) {
-        const savedFile = await tryWriteToAssignedFolder(
-          res.projectId,
-          res.result.title,
-          res.result.text,
-        );
-        if (savedFile) msgText = `Guardado: ${savedFile}`;
-      }
+      const savedFile = res.projectId
+        ? await tryWriteToAssignedFolder(res.projectId, res.result.title, res.result.text)
+        : null;
       await refreshFolderStatus();
-      showToast(msgText);
+      showToast(savedFile ? `Guardado: ${savedFile}` : `Guardado: ${res.title}`);
     } else {
       showToast(res.error ?? 'Error al scrapear', true);
     }
@@ -344,16 +326,14 @@ scrapeSelectedBtn.addEventListener('click', async () => {
       profileId: profileSelect.value,
     } satisfies RuntimeMessage)) as {
       ok: boolean;
-      results: Array<{ ok: boolean; projectId?: string; savedLocally?: string; result?: ExtractResult }>;
+      results: Array<{ ok: boolean; projectId?: string; result?: ExtractResult }>;
     };
     let okCount = 0;
     let fileCount = 0;
     for (const r of res.results) {
       if (r.ok && r.result) {
         okCount++;
-        if (r.savedLocally) {
-          fileCount++;
-        } else if (r.projectId) {
+        if (r.projectId) {
           const saved = await tryWriteToAssignedFolder(r.projectId, r.result.title, r.result.text);
           if (saved) fileCount++;
         }
@@ -391,6 +371,12 @@ startAutoBtn.addEventListener('click', async () => {
   if (!active?.id) {
     showToast('No hay pestaña activa.', true);
     return;
+  }
+  if (projectSelect.value && projectSelect.value !== 'auto') {
+    const handle = await getProjectDirHandle(projectSelect.value);
+    if (handle) {
+      await checkWritePermission(handle, true);
+    }
   }
   const maxPages = Math.max(1, Number(maxPagesInput.value) || 10);
   await chrome.runtime.sendMessage({
@@ -483,7 +469,18 @@ popupAutoZip.addEventListener('change', async () => {
   await saveAppSettings({ ...settings, autoZipOnFinish: popupAutoZip.checked });
 });
 
+const braveFlagBox = document.getElementById('brave-flag-box') as HTMLDivElement;
+const copyBraveFlagBtn = document.getElementById('copy-brave-flag') as HTMLButtonElement;
+
+copyBraveFlagBtn.addEventListener('click', async () => {
+  await navigator.clipboard.writeText('brave://flags/#file-system-access-api');
+  showToast('Enlace copiado. Pégalo en la barra de Brave.');
+});
+
 async function init(): Promise<void> {
+  if (!('showDirectoryPicker' in window)) {
+    braveFlagBox.classList.remove('hidden');
+  }
   const [, , , settings] = await Promise.all([
     loadSelectors(),
     loadOpenTabs(),

@@ -76,10 +76,12 @@
               </div>
               <button id="clear-all-history" class="btn-danger btn-sm">Vaciar historial del navegador</button>
             </div>
-            <div class="row-gap wrap">
-              <span id="writer-status" class="small muted">Escritor Local: comprobando...</span>
-              <input id="writer-base-dir" type="text" style="flex: 1; min-width: 260px;" placeholder="Ruta raíz de novelas (ej: C:\Users\...\Raws)" />
-              <button id="save-writer-dir" class="btn-primary btn-sm">Guardar Ruta Raíz</button>
+            <div class="row-gap wrap" style="border-top: 1px solid var(--border); padding-top: 10px;">
+              <span id="dash-brave-note" class="small muted">
+                💡 <b>¿Usas Brave?</b> Para guardar directo en tus carpetas de PC sin que pregunte cada vez, activa
+                <code>brave://flags/#file-system-access-api</code> en <b>Enabled</b> y reinicia Brave. (Chrome y Opera GX ya lo traen activo.)
+              </span>
+              <button id="dash-copy-brave-flag" class="btn-secondary btn-sm">Copiar enlace</button>
             </div>
           </div>
 

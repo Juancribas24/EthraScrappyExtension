@@ -7,8 +7,7 @@
   "scripts": {
     "dev": "vite build --watch",
     "build": "tsc --noEmit && vite build && node scripts/build-scripts.mjs",
-    "typecheck": "tsc --noEmit",
-    "writer": "node scripts/local-writer.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "jszip": "^3.10.1"

@@ -28,10 +28,6 @@ import {
   setActiveProjectId,
   uid,
 } from '../shared/storage';
-import {
-  getWriterHealth,
-  setWriterBaseDir,
-} from '../shared/writerClient';
 import type {
   ChapterPrefix,
   RuntimeMessage,
@@ -176,7 +172,8 @@ async function refreshDashFolderStatus(): Promise<void> {
     statusEl.textContent = `📁 ${handle.name} (clic en Asignar para dar permiso)`;
     return;
   }
-  const info = await getNextChapterInfo(handle);
+  const activeProj = allProjects.find((p) => p.id === currentProjectId);
+  const info = await getNextChapterInfo(handle, activeProj?.chapterPrefix ?? 'capitulo_');
   statusEl.textContent = `📁 ${handle.name} · Próx: ${formatChapterFilename(info.nextNum, info.prefix)}`;
 }
 
@@ -283,8 +280,65 @@ document.getElementById('detect-folder')!.addEventListener('click', () => {
   (document.getElementById('detect-folder-input') as HTMLInputElement).click();
 });
 
-document.getElementById('link-url-pick-btn')!.addEventListener('click', () => {
-  (document.getElementById('detect-folder-input') as HTMLInputElement).click();
+async function linkPickedDirectoryHandle(handle: FileSystemDirectoryHandle): Promise<void> {
+  const info = await getNextChapterInfo(handle);
+  const existing = allProjects.find(
+    (p) => p.urlMatch === pendingLinkUrl || p.folderSubpath === handle.name,
+  );
+  const linked: ScrapeProject = existing
+    ? {
+        ...existing,
+        name: existing.id === 'default-project' ? existing.name : handle.name || existing.name,
+        urlMatch: pendingLinkUrl,
+        folderSubpath: handle.name,
+        nextChapter: info.nextNum,
+        chapterPrefix: info.prefix,
+        updatedAt: Date.now(),
+      }
+    : {
+        id: uid('proj'),
+        name: handle.name || pendingLinkUrl,
+        profileId: 'auto',
+        urlMatch: pendingLinkUrl,
+        folderSubpath: handle.name,
+        nextChapter: info.nextNum,
+        chapterPrefix: info.prefix,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+
+  await saveProject(linked);
+  await saveProjectDirHandle(linked.id, handle);
+  currentProjectId = linked.id;
+  await setActiveProjectId(linked.id);
+  pendingLinkUrl = '';
+  document.getElementById('link-url-banner')!.classList.add('hidden');
+  await loadProjectsView();
+  await loadTabSelects();
+  const nextFile = formatChapterFilename(info.nextNum, info.prefix);
+  toast(`¡Carpeta "${handle.name}" vinculada! (${info.maxNum} caps) → Próx: ${nextFile}`);
+}
+
+document.getElementById('link-url-pick-btn')!.addEventListener('click', async () => {
+  const picker = (
+    window as unknown as {
+      showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<FileSystemDirectoryHandle>;
+    }
+  ).showDirectoryPicker;
+
+  if (!picker) {
+    (document.getElementById('detect-folder-input') as HTMLInputElement).click();
+    return;
+  }
+
+  try {
+    const handle = await picker({ mode: 'readwrite' });
+    await linkPickedDirectoryHandle(handle);
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError') {
+      toast('No se pudo abrir la carpeta.', true);
+    }
+  }
 });
 
 document.getElementById('link-url-cancel')!.addEventListener('click', () => {
@@ -376,7 +430,7 @@ document.getElementById('assign-folder')!.addEventListener('click', async () => 
   ).showDirectoryPicker;
   if (!picker) {
     toast(
-      'Brave bloquea showDirectoryPicker por defecto. Usa Subcarpeta + Próx. # (o activa brave://flags/#file-system-access-api).',
+      'Tu navegador bloquea Carpeta PC. Si usas Brave, activa brave://flags/#file-system-access-api.',
       true,
     );
     return;
@@ -384,8 +438,19 @@ document.getElementById('assign-folder')!.addEventListener('click', async () => 
   try {
     const handle = await picker({ mode: 'readwrite' });
     await saveProjectDirHandle(currentProjectId, handle);
-    const info = await getNextChapterInfo(handle);
-    await refreshDashFolderStatus();
+    const proj = allProjects.find((p) => p.id === currentProjectId);
+    const info = await getNextChapterInfo(handle, proj?.chapterPrefix ?? 'capitulo_');
+    if (proj) {
+      await saveProject({
+        ...proj,
+        name: proj.id === 'default-project' ? proj.name : handle.name || proj.name,
+        folderSubpath: handle.name,
+        nextChapter: info.nextNum,
+        chapterPrefix: info.prefix,
+        updatedAt: Date.now(),
+      });
+    }
+    await loadProjectsView();
     toast(`Carpeta "${handle.name}" asignada. Próximo: ${formatChapterFilename(info.nextNum, info.prefix)}`);
   } catch (err) {
     if ((err as Error)?.name !== 'AbortError') {
@@ -803,31 +868,16 @@ async function loadAppSettingsUi(): Promise<void> {
   flatEl.onchange = persist;
   zipEl.onchange = persist;
 
-  await refreshWriterStatus();
-}
-
-async function refreshWriterStatus(): Promise<void> {
-  const statusEl = document.getElementById('writer-status')!;
-  const dirInput = document.getElementById('writer-base-dir') as HTMLInputElement;
-  const health = await getWriterHealth();
-  if (health.online) {
-    statusEl.textContent = '🟢 Escritor Local conectado (guarda directo sin preguntar)';
-    if (health.baseDir) dirInput.value = health.baseDir;
-  } else {
-    statusEl.textContent = '⚪ Escritor Local desconectado (abre start-writer.bat o npm run writer)';
+  const braveNote = document.getElementById('dash-brave-note')!;
+  if (!('showDirectoryPicker' in window)) {
+    braveNote.innerHTML =
+      '⚠️ <b>Carpeta PC desactivada en este navegador:</b> Si usas Brave, activa <code>brave://flags/#file-system-access-api</code> en <b>Enabled</b> y reinicia Brave para guardar directo en tus carpetas.';
   }
 }
 
-document.getElementById('save-writer-dir')!.addEventListener('click', async () => {
-  const dir = (document.getElementById('writer-base-dir') as HTMLInputElement).value.trim();
-  if (!dir) return;
-  const res = await setWriterBaseDir(dir);
-  if (res.ok) {
-    toast(`Ruta raíz guardada: ${res.baseDir}`);
-    await refreshWriterStatus();
-  } else {
-    toast(res.error ?? 'Abre start-writer.bat primero.', true);
-  }
+document.getElementById('dash-copy-brave-flag')!.addEventListener('click', async () => {
+  await navigator.clipboard.writeText('brave://flags/#file-system-access-api');
+  toast('Copiado: brave://flags/#file-system-access-api');
 });
 
 document.getElementById('clear-all-history')!.addEventListener('click', async () => {
@@ -869,7 +919,14 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
         sendResponse({ ok: false });
         return;
       }
-      await writeChapterToFolder(handle, msg.title, msg.text);
+      const proj = allProjects.find((p) => p.id === msg.projectId);
+      await writeChapterToFolder(
+        handle,
+        msg.title,
+        msg.text,
+        undefined,
+        proj?.chapterPrefix ?? 'capitulo_',
+      );
       await loadProjectsView();
       sendResponse({ ok: true });
     })();

@@ -94,7 +94,10 @@ export function formatChapterFilename(num: number, prefix: ChapterPrefix = 'capi
   return `${prefix}${num}.md`;
 }
 
-export function detectFolderChapters(filenames: string[]): {
+export function detectFolderChapters(
+  filenames: string[],
+  defaultPrefix: ChapterPrefix = 'capitulo_',
+): {
   maxNum: number;
   nextNum: number;
   prefix: ChapterPrefix;
@@ -111,20 +114,23 @@ export function detectFolderChapters(filenames: string[]): {
     if (parsed.num > maxNum) maxNum = parsed.num;
   }
 
-  const prefix: ChapterPrefix = plainCount > capCount ? '' : 'capitulo_';
+  let prefix: ChapterPrefix = defaultPrefix;
+  if (plainCount > capCount) prefix = '';
+  else if (capCount > plainCount) prefix = 'capitulo_';
+
   return { maxNum, nextNum: maxNum + 1, prefix };
 }
 
 export async function getNextChapterInfo(
   handle: FileSystemDirectoryHandle,
-): Promise<{ nextNum: number; prefix: ChapterPrefix }> {
+  defaultPrefix: ChapterPrefix = 'capitulo_',
+): Promise<{ maxNum: number; nextNum: number; prefix: ChapterPrefix }> {
   const names: string[] = [];
   const entries = handle as unknown as AsyncIterable<[string, FileSystemHandle]>;
   for await (const [name, entry] of entries) {
     if (entry.kind === 'file') names.push(name);
   }
-  const { nextNum, prefix } = detectFolderChapters(names);
-  return { nextNum, prefix };
+  return detectFolderChapters(names, defaultPrefix);
 }
 
 export async function getNextChapterNumber(handle: FileSystemDirectoryHandle): Promise<number> {
@@ -137,11 +143,11 @@ export async function writeChapterToFolder(
   title: string,
   text: string,
   forcedNumber?: number,
-  forcedPrefix?: ChapterPrefix,
+  fallbackPrefix: ChapterPrefix = 'capitulo_',
 ): Promise<{ filename: string; number: number }> {
-  const info = await getNextChapterInfo(handle);
+  const info = await getNextChapterInfo(handle, fallbackPrefix);
   const num = forcedNumber ?? info.nextNum;
-  const prefix = forcedPrefix ?? info.prefix;
+  const prefix = info.maxNum > 0 ? info.prefix : fallbackPrefix;
   const filename = formatChapterFilename(num, prefix);
   const fileHandle = await handle.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
