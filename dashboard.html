@@ -18,7 +18,7 @@
         </div>
 
         <nav class="nav">
-          <button class="nav-btn active" data-tab="projects">Proyectos y Textos</button>
+          <button class="nav-btn active" data-tab="projects">Carpetas y Capítulos</button>
           <button class="nav-btn" data-tab="profiles">Perfiles / Selectores</button>
           <button class="nav-btn" data-tab="tabs">Pestañas y Automatización</button>
         </nav>
@@ -34,22 +34,33 @@
       </aside>
 
       <main class="main">
-        <!-- TAB 1: PROJECTS -->
+        <!-- TAB 1: PROJECTS / FOLDERS -->
         <section id="tab-projects" class="tab-panel active">
-          <div class="panel-header">
+          <div id="link-url-banner" class="card picked-banner hidden">
             <div>
-              <h2>Proyectos y Textos Extraídos</h2>
-              <p class="muted">Organiza tus capturas por proyecto y expórtalas en TXT, Markdown, JSON o ZIP.</p>
+              <strong>Vincular carpeta de tu PC a esta novela:</strong>
+              <code id="link-url-target"></code>
             </div>
             <div class="row-gap">
-              <input id="new-project-name" type="text" placeholder="Nombre del nuevo proyecto..." />
-              <button id="create-project" class="btn-primary">+ Crear Proyecto</button>
+              <button id="link-url-pick-btn" class="btn-primary">Elegir carpeta en mi PC...</button>
+              <button id="link-url-cancel" class="btn-secondary btn-sm">Cancelar</button>
+            </div>
+          </div>
+
+          <div class="panel-header">
+            <div>
+              <h2>Carpetas de Novelas y Textos</h2>
+              <p class="muted">Cada carpeta vincula una URL de novela con su secuencia automática de capítulos.</p>
+            </div>
+            <div class="row-gap">
+              <input id="new-project-name" type="text" placeholder="Nombre de carpeta..." />
+              <button id="create-project" class="btn-primary">+ Nueva Carpeta</button>
             </div>
           </div>
 
           <div class="projects-grid">
             <div class="card project-list-card">
-              <h3>Proyectos</h3>
+              <h3>Carpetas</h3>
               <div id="projects-list" class="stack"></div>
             </div>
 

@@ -42,7 +42,6 @@ const newPageMatchEl = document.getElementById('new-page-match') as HTMLElement;
 const newPageNameInput = document.getElementById('new-page-name') as HTMLInputElement;
 const createLinkBtn = document.getElementById('create-link-project') as HTMLButtonElement;
 const createAndOpenBtn = document.getElementById('create-and-open-panel') as HTMLButtonElement;
-const linkExistingBtn = document.getElementById('link-existing-project') as HTMLButtonElement;
 const folderStatusBar = document.getElementById('folder-status-bar') as HTMLDivElement;
 const folderStatusText = document.getElementById('folder-status-text') as HTMLSpanElement;
 const folderActionBtn = document.getElementById('folder-action-btn') as HTMLButtonElement;
@@ -392,6 +391,7 @@ async function detectActiveTabProject(): Promise<void> {
   currentSuggestedMatch = suggestUrlMatch(active.url);
   if (currentSuggestedMatch) {
     isUnlinkedNewPage = true;
+    projectSelect.value = 'auto';
     newPageMatchEl.textContent = currentSuggestedMatch;
     const cleanTitle = (active.title || currentSuggestedMatch)
       .replace(/\s*[-|]\s*웹소설.*$/i, '')
@@ -428,36 +428,17 @@ async function createLinkedProject(): Promise<ScrapeProject | null> {
 createLinkBtn.addEventListener('click', async () => {
   const created = await createLinkedProject();
   if (created) {
-    showToast(`Carpeta "${created.name}" creada y vinculada.`);
+    showToast(`Carpeta "${created.name}" creada (empieza en capitulo_1.md).`);
   }
 });
 
-createAndOpenBtn.addEventListener('click', async () => {
-  const created = await createLinkedProject();
-  if (created) {
-    chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
-  }
-});
-
-linkExistingBtn.addEventListener('click', async () => {
+createAndOpenBtn.addEventListener('click', () => {
   if (!currentSuggestedMatch) return;
-  if (projectSelect.value === 'auto') {
-    showToast('Elige una carpeta arriba o pulsa Crear.', true);
-    return;
-  }
-  const projects = await getProjects();
-  const target = projects.find((p) => p.id === projectSelect.value);
-  if (!target) return;
-  const updated: ScrapeProject = {
-    ...target,
-    urlMatch: currentSuggestedMatch,
-    updatedAt: Date.now(),
-  };
-  await saveProject(updated);
-  isUnlinkedNewPage = false;
-  newPageBox.classList.add('hidden');
-  await refreshFolderStatus();
-  showToast(`Página vinculada a "${target.name}".`);
+  const params = new URLSearchParams({
+    linkUrl: currentSuggestedMatch,
+    suggestedName: newPageNameInput.value.trim() || currentSuggestedMatch,
+  });
+  chrome.tabs.create({ url: chrome.runtime.getURL(`dashboard.html?${params.toString()}`) });
 });
 
 async function init(): Promise<void> {

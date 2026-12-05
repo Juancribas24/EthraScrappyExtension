@@ -32,6 +32,7 @@ let allProjects: ScrapeProject[] = [];
 let allProfiles: SiteProfile[] = [];
 let projectItems: ScrapedItem[] = [];
 const selectedTabIds = new Set<number>();
+let pendingLinkUrl = '';
 
 const toastEl = document.getElementById('dash-toast') as HTMLDivElement;
 
@@ -256,6 +257,15 @@ document.getElementById('detect-folder')!.addEventListener('click', () => {
   (document.getElementById('detect-folder-input') as HTMLInputElement).click();
 });
 
+document.getElementById('link-url-pick-btn')!.addEventListener('click', () => {
+  (document.getElementById('detect-folder-input') as HTMLInputElement).click();
+});
+
+document.getElementById('link-url-cancel')!.addEventListener('click', () => {
+  pendingLinkUrl = '';
+  document.getElementById('link-url-banner')!.classList.add('hidden');
+});
+
 document.getElementById('detect-folder-input')!.addEventListener('change', async (e) => {
   const input = e.target as HTMLInputElement;
   const files = Array.from(input.files ?? []);
@@ -277,6 +287,41 @@ document.getElementById('detect-folder-input')!.addEventListener('change', async
   }
   const nextNum = maxNum + 1;
 
+  if (pendingLinkUrl) {
+    const existing = allProjects.find(
+      (p) => p.urlMatch === pendingLinkUrl || p.folderSubpath === folderName,
+    );
+    const linked: ScrapeProject = existing
+      ? {
+          ...existing,
+          name: folderName || existing.name,
+          urlMatch: pendingLinkUrl,
+          folderSubpath: folderName || existing.folderSubpath,
+          nextChapter: nextNum,
+          updatedAt: Date.now(),
+        }
+      : {
+          id: uid('proj'),
+          name: folderName || pendingLinkUrl,
+          profileId: 'auto',
+          urlMatch: pendingLinkUrl,
+          folderSubpath: folderName,
+          nextChapter: nextNum,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+
+    await saveProject(linked);
+    currentProjectId = linked.id;
+    await setActiveProjectId(linked.id);
+    pendingLinkUrl = '';
+    document.getElementById('link-url-banner')!.classList.add('hidden');
+    await loadProjectsView();
+    await loadTabSelects();
+    toast(`Vinculada "${linked.name}" (${maxNum} caps) → Próx: capitulo_${nextNum}.md`);
+    return;
+  }
+
   const subInput = document.getElementById('project-subfolder') as HTMLInputElement;
   const nextInput = document.getElementById('project-next-chapter') as HTMLInputElement;
   if (folderName) subInput.value = folderName;
@@ -288,6 +333,7 @@ document.getElementById('detect-folder-input')!.addEventListener('change', async
     const normalizedUrl = rawUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
     await saveProject({
       ...proj,
+      name: proj.id === 'default-project' ? proj.name : folderName || proj.name,
       urlMatch: normalizedUrl || proj.urlMatch,
       folderSubpath: folderName || proj.folderSubpath,
       nextChapter: nextNum,
@@ -713,6 +759,13 @@ async function pollAutomation(): Promise<void> {
 }
 
 async function init(): Promise<void> {
+  const params = new URLSearchParams(location.search);
+  const linkUrl = params.get('linkUrl')?.trim() || '';
+  if (linkUrl) {
+    pendingLinkUrl = linkUrl;
+    document.getElementById('link-url-target')!.textContent = linkUrl;
+    document.getElementById('link-url-banner')!.classList.remove('hidden');
+  }
   await Promise.all([loadProjectsView(), loadProfilesView(), loadTabSelects(), loadPickedBanner()]);
   await pollAutomation();
   setInterval(pollAutomation, 1200);

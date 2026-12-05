@@ -23,7 +23,7 @@
 
       <section class="controls-grid">
         <label class="field">
-          <span>Carpeta / Proyecto</span>
+          <span>Carpeta</span>
           <select id="project-select"></select>
         </label>
         <label class="field">
@@ -33,25 +33,24 @@
       </section>
 
       <div id="folder-status-bar" class="folder-bar">
-        <span id="folder-status-text" class="muted-inline">Sin carpeta PC asignada</span>
-        <button id="folder-action-btn" class="btn-mini">Asignar en Panel</button>
+        <span id="folder-status-text" class="muted-inline">Sin carpeta asignada</span>
+        <button id="folder-action-btn" class="btn-mini">Panel ↗</button>
       </div>
 
       <div id="new-page-box" class="new-page-box hidden">
         <div class="picked-header">
-          <span>Nueva novela / página detectada</span>
+          <span>Novela sin carpeta vinculada</span>
           <code id="new-page-match"></code>
         </div>
-        <input id="new-page-name" type="text" placeholder="Nombre de la novela o carpeta..." />
         <div class="actions-row">
-          <button id="create-link-project" class="btn-primary btn-compact" title="Crea el proyecto y vincula esta URL">
-            Crear
+          <button id="create-and-open-panel" class="btn-primary btn-compact" title="Elige una carpeta que ya tengas en tu PC (ej. en Raws\) y detecta el último capítulo">
+            Elegir carpeta existente ↗
           </button>
-          <button id="create-and-open-panel" class="btn-accent btn-compact" title="Crea el proyecto y abre el Panel para detectar tu carpeta Raws existente">
-            Crear y elegir carpeta ↗
-          </button>
-          <button id="link-existing-project" class="btn-secondary btn-compact" title="Vincular esta URL a la carpeta seleccionada arriba">
-            Vincular arriba
+        </div>
+        <div class="actions-row">
+          <input id="new-page-name" type="text" placeholder="O escribe nombre para carpeta nueva..." />
+          <button id="create-link-project" class="btn-secondary btn-compact" title="Crea una carpeta nueva empezando en capitulo_1.md">
+            Crear (Cap 1)
           </button>
         </div>
       </div>

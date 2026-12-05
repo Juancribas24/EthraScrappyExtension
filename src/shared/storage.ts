@@ -56,7 +56,7 @@ export const BUILTIN_PROFILES: SiteProfile[] = [DEFAULT_PROFILE, KAKAO_PROFILE];
 
 export const DEFAULT_PROJECT: ScrapeProject = {
   id: 'default-project',
-  name: 'Proyecto General',
+  name: 'Carpeta General',
   profileId: DEFAULT_PROFILE.id,
   createdAt: 0,
   updatedAt: 0,
