@@ -1,5 +1,5 @@
 import { saveProject } from './storage';
-import type { ScrapeProject } from './types';
+import type { ChapterPrefix, ScrapeProject } from './types';
 
 const DB_NAME = 'ethra_scrappy_fs';
 const STORE_NAME = 'dir_handles';
@@ -74,20 +74,62 @@ export async function checkWritePermission(
   return false;
 }
 
-export async function getNextChapterNumber(handle: FileSystemDirectoryHandle): Promise<number> {
-  let maxNum = 0;
-  const entries = (handle as unknown as AsyncIterable<[string, FileSystemHandle]>);
-  for await (const [name, entry] of entries) {
-    if (entry.kind !== 'file') continue;
-    const match = /^capitulo_(\d+)\.md$/i.exec(name);
-    if (match) {
-      const n = Number(match[1]);
-      if (Number.isFinite(n) && n > maxNum) {
-        maxNum = n;
-      }
-    }
+export function parseChapterFilename(
+  filename: string,
+): { num: number; prefix: ChapterPrefix } | null {
+  const capMatch = /^capitulo_(\d+)\.md$/i.exec(filename);
+  if (capMatch) {
+    const num = Number(capMatch[1]);
+    return Number.isFinite(num) ? { num, prefix: 'capitulo_' } : null;
   }
-  return maxNum + 1;
+  const plainMatch = /^(\d+)\.md$/i.exec(filename);
+  if (plainMatch) {
+    const num = Number(plainMatch[1]);
+    return Number.isFinite(num) ? { num, prefix: '' } : null;
+  }
+  return null;
+}
+
+export function formatChapterFilename(num: number, prefix: ChapterPrefix = 'capitulo_'): string {
+  return `${prefix}${num}.md`;
+}
+
+export function detectFolderChapters(filenames: string[]): {
+  maxNum: number;
+  nextNum: number;
+  prefix: ChapterPrefix;
+} {
+  let maxNum = 0;
+  let capCount = 0;
+  let plainCount = 0;
+
+  for (const name of filenames) {
+    const parsed = parseChapterFilename(name);
+    if (!parsed) continue;
+    if (parsed.prefix === 'capitulo_') capCount++;
+    else plainCount++;
+    if (parsed.num > maxNum) maxNum = parsed.num;
+  }
+
+  const prefix: ChapterPrefix = plainCount > capCount ? '' : 'capitulo_';
+  return { maxNum, nextNum: maxNum + 1, prefix };
+}
+
+export async function getNextChapterInfo(
+  handle: FileSystemDirectoryHandle,
+): Promise<{ nextNum: number; prefix: ChapterPrefix }> {
+  const names: string[] = [];
+  const entries = handle as unknown as AsyncIterable<[string, FileSystemHandle]>;
+  for await (const [name, entry] of entries) {
+    if (entry.kind === 'file') names.push(name);
+  }
+  const { nextNum, prefix } = detectFolderChapters(names);
+  return { nextNum, prefix };
+}
+
+export async function getNextChapterNumber(handle: FileSystemDirectoryHandle): Promise<number> {
+  const { nextNum } = await getNextChapterInfo(handle);
+  return nextNum;
 }
 
 export async function writeChapterToFolder(
@@ -95,9 +137,12 @@ export async function writeChapterToFolder(
   title: string,
   text: string,
   forcedNumber?: number,
+  forcedPrefix?: ChapterPrefix,
 ): Promise<{ filename: string; number: number }> {
-  const num = forcedNumber ?? (await getNextChapterNumber(handle));
-  const filename = `capitulo_${num}.md`;
+  const info = await getNextChapterInfo(handle);
+  const num = forcedNumber ?? info.nextNum;
+  const prefix = forcedPrefix ?? info.prefix;
+  const filename = formatChapterFilename(num, prefix);
   const fileHandle = await handle.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
   await writable.write(`${title.trim()}\n\n${text.trim()}\n`);
@@ -120,8 +165,10 @@ export async function downloadChapterToSubfolder(
   text: string,
 ): Promise<{ filename: string; number: number }> {
   const num = Math.max(1, project.nextChapter ?? 1);
+  const prefix: ChapterPrefix = project.chapterPrefix ?? 'capitulo_';
   const sub = sanitizeSubfolder(project.folderSubpath || project.name || 'novela');
-  const filename = `EthraScrappy/${sub}/capitulo_${num}.md`;
+  const chapterFile = formatChapterFilename(num, prefix);
+  const filename = `EthraScrappy/${sub}/${chapterFile}`;
   const content = `${title.trim()}\n\n${text.trim()}\n`;
   const dataUrl = `data:text/markdown;charset=utf-8,${encodeURIComponent(content)}`;
 

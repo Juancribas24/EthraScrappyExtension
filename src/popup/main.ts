@@ -1,7 +1,8 @@
 import {
   checkWritePermission,
   downloadChapterToSubfolder,
-  getNextChapterNumber,
+  formatChapterFilename,
+  getNextChapterInfo,
   getProjectDirHandle,
   writeChapterToFolder,
 } from '../shared/fsStore';
@@ -193,7 +194,8 @@ async function refreshFolderStatus(): Promise<void> {
     const projects = await getProjects();
     const proj = projects.find((p) => p.id === projId);
     if (proj?.folderSubpath) {
-      folderStatusText.textContent = `⬇ ${proj.folderSubpath}/capitulo_${proj.nextChapter ?? 1}.md`;
+      const nextFile = formatChapterFilename(proj.nextChapter ?? 1, proj.chapterPrefix ?? 'capitulo_');
+      folderStatusText.textContent = `⬇ ${proj.folderSubpath}/${nextFile}`;
       folderActionBtn.textContent = 'Editar';
     } else {
       folderStatusText.textContent = 'Sin carpeta asignada';
@@ -210,8 +212,8 @@ async function refreshFolderStatus(): Promise<void> {
     return;
   }
 
-  const nextNum = await getNextChapterNumber(handle);
-  folderStatusText.textContent = `📁 ${handle.name} · Próx: capitulo_${nextNum}.md`;
+  const info = await getNextChapterInfo(handle);
+  folderStatusText.textContent = `📁 ${handle.name} · Próx: ${formatChapterFilename(info.nextNum, info.prefix)}`;
   folderActionBtn.textContent = 'Cambiar';
 }
 

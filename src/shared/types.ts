@@ -13,6 +13,8 @@ export interface SiteProfile {
   createdAt: number;
 }
 
+export type ChapterPrefix = 'capitulo_' | '';
+
 export interface ScrapeProject {
   id: string;
   name: string;
@@ -20,6 +22,7 @@ export interface ScrapeProject {
   urlMatch?: string;
   folderSubpath?: string;
   nextChapter?: number;
+  chapterPrefix?: ChapterPrefix;
   createdAt: number;
   updatedAt: number;
 }

@@ -1,7 +1,9 @@
 import JSZip from 'jszip';
 import {
   checkWritePermission,
-  getNextChapterNumber,
+  detectFolderChapters,
+  formatChapterFilename,
+  getNextChapterInfo,
   getProjectDirHandle,
   removeProjectDirHandle,
   saveProjectDirHandle,
@@ -23,7 +25,13 @@ import {
   setActiveProjectId,
   uid,
 } from '../shared/storage';
-import type { RuntimeMessage, ScrapeProject, ScrapedItem, SiteProfile } from '../shared/types';
+import type {
+  ChapterPrefix,
+  RuntimeMessage,
+  ScrapeProject,
+  ScrapedItem,
+  SiteProfile,
+} from '../shared/types';
 
 let currentProjectId = '';
 let currentItemId = '';
@@ -129,6 +137,8 @@ async function loadProjectsView(): Promise<void> {
   (document.getElementById('project-next-chapter') as HTMLInputElement).value = String(
     activeProj?.nextChapter ?? 1,
   );
+  (document.getElementById('project-chapter-prefix') as HTMLSelectElement).value =
+    activeProj?.chapterPrefix ?? 'capitulo_';
 
   await refreshDashFolderStatus();
   projectItems = await getItems(currentProjectId);
@@ -141,9 +151,15 @@ async function refreshDashFolderStatus(): Promise<void> {
   const handle = await getProjectDirHandle(currentProjectId);
   if (!handle) {
     const activeProj = allProjects.find((p) => p.id === currentProjectId);
-    statusEl.textContent = activeProj?.folderSubpath
-      ? `⬇ Descargas/EthraScrappy/${activeProj.folderSubpath}/capitulo_${activeProj.nextChapter ?? 1}.md`
-      : 'Sin carpeta asignada';
+    if (activeProj?.folderSubpath) {
+      const nextFile = formatChapterFilename(
+        activeProj.nextChapter ?? 1,
+        activeProj.chapterPrefix ?? 'capitulo_',
+      );
+      statusEl.textContent = `⬇ Descargas/EthraScrappy/${activeProj.folderSubpath}/${nextFile}`;
+    } else {
+      statusEl.textContent = 'Sin carpeta asignada';
+    }
     unassignBtn.classList.add('hidden');
     return;
   }
@@ -153,8 +169,8 @@ async function refreshDashFolderStatus(): Promise<void> {
     statusEl.textContent = `📁 ${handle.name} (clic en Asignar para dar permiso)`;
     return;
   }
-  const nextNum = await getNextChapterNumber(handle);
-  statusEl.textContent = `📁 ${handle.name} · Próx: capitulo_${nextNum}.md`;
+  const info = await getNextChapterInfo(handle);
+  statusEl.textContent = `📁 ${handle.name} · Próx: ${formatChapterFilename(info.nextNum, info.prefix)}`;
 }
 
 function renderItemsList(): void {
@@ -242,11 +258,14 @@ document.getElementById('save-project-match')!.addEventListener('click', async (
     1,
     Number((document.getElementById('project-next-chapter') as HTMLInputElement).value) || 1,
   );
+  const chapterPrefix = (document.getElementById('project-chapter-prefix') as HTMLSelectElement)
+    .value as ChapterPrefix;
   await saveProject({
     ...proj,
     urlMatch: normalized,
     folderSubpath: sub || undefined,
     nextChapter: nextCap,
+    chapterPrefix,
     updatedAt: Date.now(),
   });
   toast('Configuración de carpeta guardada.');
@@ -277,15 +296,8 @@ document.getElementById('detect-folder-input')!.addEventListener('change', async
 
   const firstRel = files[0].webkitRelativePath || '';
   const folderName = firstRel.split('/')[0]?.trim() || '';
-  let maxNum = 0;
-  for (const f of files) {
-    const m = /^capitulo_(\d+)\.md$/i.exec(f.name);
-    if (m) {
-      const n = Number(m[1]);
-      if (Number.isFinite(n) && n > maxNum) maxNum = n;
-    }
-  }
-  const nextNum = maxNum + 1;
+  const { maxNum, nextNum, prefix } = detectFolderChapters(files.map((f) => f.name));
+  const nextFile = formatChapterFilename(nextNum, prefix);
 
   if (pendingLinkUrl) {
     const existing = allProjects.find(
@@ -298,6 +310,7 @@ document.getElementById('detect-folder-input')!.addEventListener('change', async
           urlMatch: pendingLinkUrl,
           folderSubpath: folderName || existing.folderSubpath,
           nextChapter: nextNum,
+          chapterPrefix: prefix,
           updatedAt: Date.now(),
         }
       : {
@@ -307,6 +320,7 @@ document.getElementById('detect-folder-input')!.addEventListener('change', async
           urlMatch: pendingLinkUrl,
           folderSubpath: folderName,
           nextChapter: nextNum,
+          chapterPrefix: prefix,
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
@@ -318,14 +332,16 @@ document.getElementById('detect-folder-input')!.addEventListener('change', async
     document.getElementById('link-url-banner')!.classList.add('hidden');
     await loadProjectsView();
     await loadTabSelects();
-    toast(`Vinculada "${linked.name}" (${maxNum} caps) → Próx: capitulo_${nextNum}.md`);
+    toast(`Vinculada "${linked.name}" (${maxNum} caps) → Próx: ${nextFile}`);
     return;
   }
 
   const subInput = document.getElementById('project-subfolder') as HTMLInputElement;
   const nextInput = document.getElementById('project-next-chapter') as HTMLInputElement;
+  const prefixSelect = document.getElementById('project-chapter-prefix') as HTMLSelectElement;
   if (folderName) subInput.value = folderName;
   nextInput.value = String(nextNum);
+  prefixSelect.value = prefix;
 
   const proj = allProjects.find((p) => p.id === currentProjectId);
   if (proj) {
@@ -337,11 +353,12 @@ document.getElementById('detect-folder-input')!.addEventListener('change', async
       urlMatch: normalizedUrl || proj.urlMatch,
       folderSubpath: folderName || proj.folderSubpath,
       nextChapter: nextNum,
+      chapterPrefix: prefix,
       updatedAt: Date.now(),
     });
     await loadProjectsView();
   }
-  toast(`Detectado: "${folderName}" · Último cap: ${maxNum} → Próx: capitulo_${nextNum}.md`);
+  toast(`Detectado: "${folderName}" · Último cap: ${maxNum} → Próx: ${nextFile}`);
 });
 
 document.getElementById('assign-folder')!.addEventListener('click', async () => {
@@ -360,9 +377,9 @@ document.getElementById('assign-folder')!.addEventListener('click', async () => 
   try {
     const handle = await picker({ mode: 'readwrite' });
     await saveProjectDirHandle(currentProjectId, handle);
-    const nextNum = await getNextChapterNumber(handle);
+    const info = await getNextChapterInfo(handle);
     await refreshDashFolderStatus();
-    toast(`Carpeta "${handle.name}" asignada. Próximo: capitulo_${nextNum}.md`);
+    toast(`Carpeta "${handle.name}" asignada. Próximo: ${formatChapterFilename(info.nextNum, info.prefix)}`);
   } catch (err) {
     if ((err as Error)?.name !== 'AbortError') {
       toast('No se pudo asignar la carpeta.', true);

@@ -74,6 +74,10 @@
                   <input id="project-url-match" type="text" placeholder="URL vinculada (ej: page.kakao.com/content/61351763)" title="Cualquier pestaña cuya URL contenga esto se guardará aquí automáticamente" />
                   <input id="project-subfolder" type="text" placeholder="Subcarpeta (ej: asi_es_como_se_toma_la_venganza)" title="Se guarda en Descargas/EthraScrappy/<subcarpeta>/capitulo_N.md (compatible con Brave/Chrome/Opera GX)" />
                   <input id="project-next-chapter" type="number" min="1" placeholder="Próx. #" style="width: 82px;" title="Número del próximo capítulo" />
+                  <select id="project-chapter-prefix" title="Formato de nombre de capítulo">
+                    <option value="capitulo_">capitulo_N.md</option>
+                    <option value="">N.md</option>
+                  </select>
                   <button id="save-project-match" class="btn-secondary btn-sm">Guardar Config</button>
                   <button id="detect-folder" class="btn-accent btn-sm" title="Funciona en Brave, Chrome y Opera GX: selecciona tu carpeta existente para detectar su nombre y el último capitulo_N.md">
                     Detectar Carpeta y Cap...
