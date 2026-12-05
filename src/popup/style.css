@@ -199,15 +199,18 @@ button:disabled {
 }
 
 .new-page-box input[type='text'] {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 5px 8px;
+  padding: 6px 8px;
   font-size: 12px;
   outline: none;
+}
+
+.new-page-box .actions-row {
+  flex-wrap: wrap;
 }
 
 .new-page-box code {

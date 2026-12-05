@@ -39,14 +39,19 @@
 
       <div id="new-page-box" class="new-page-box hidden">
         <div class="picked-header">
-          <span>Página nueva detectada</span>
+          <span>Nueva novela / página detectada</span>
           <code id="new-page-match"></code>
         </div>
+        <input id="new-page-name" type="text" placeholder="Nombre de la novela o carpeta..." />
         <div class="actions-row">
-          <input id="new-page-name" type="text" placeholder="Nombre de carpeta..." />
-          <button id="create-link-project" class="btn-primary btn-compact">Crear</button>
+          <button id="create-link-project" class="btn-primary btn-compact" title="Crea el proyecto y vincula esta URL">
+            Crear
+          </button>
+          <button id="create-and-open-panel" class="btn-accent btn-compact" title="Crea el proyecto y abre el Panel para detectar tu carpeta Raws existente">
+            Crear y elegir carpeta ↗
+          </button>
           <button id="link-existing-project" class="btn-secondary btn-compact" title="Vincular esta URL a la carpeta seleccionada arriba">
-            Vincular
+            Vincular arriba
           </button>
         </div>
       </div>
@@ -61,7 +66,10 @@
       <div id="picked-box" class="picked-box hidden">
         <div class="picked-header">
           <span>Último selector capturado</span>
-          <button id="copy-picked" class="btn-mini">Copiar</button>
+          <div class="actions-row">
+            <button id="copy-picked" class="btn-mini">Copiar</button>
+            <button id="clear-picked" class="btn-mini" title="Ocultar">×</button>
+          </div>
         </div>
         <code id="picked-selector"></code>
       </div>

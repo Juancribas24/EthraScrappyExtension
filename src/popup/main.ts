@@ -14,6 +14,7 @@ import {
   matchProjectForUrl,
   saveProject,
   setActiveProjectId,
+  setLastPickedSelector,
   suggestUrlMatch,
   uid,
 } from '../shared/storage';
@@ -30,6 +31,7 @@ const openDashboardBtn = document.getElementById('open-dashboard') as HTMLButton
 const pickedBox = document.getElementById('picked-box') as HTMLDivElement;
 const pickedSelector = document.getElementById('picked-selector') as HTMLElement;
 const copyPickedBtn = document.getElementById('copy-picked') as HTMLButtonElement;
+const clearPickedBtn = document.getElementById('clear-picked') as HTMLButtonElement;
 const maxPagesInput = document.getElementById('max-pages') as HTMLInputElement;
 const startAutoBtn = document.getElementById('start-auto') as HTMLButtonElement;
 const stopAutoBtn = document.getElementById('stop-auto') as HTMLButtonElement;
@@ -39,13 +41,16 @@ const newPageBox = document.getElementById('new-page-box') as HTMLDivElement;
 const newPageMatchEl = document.getElementById('new-page-match') as HTMLElement;
 const newPageNameInput = document.getElementById('new-page-name') as HTMLInputElement;
 const createLinkBtn = document.getElementById('create-link-project') as HTMLButtonElement;
+const createAndOpenBtn = document.getElementById('create-and-open-panel') as HTMLButtonElement;
 const linkExistingBtn = document.getElementById('link-existing-project') as HTMLButtonElement;
+const folderStatusBar = document.getElementById('folder-status-bar') as HTMLDivElement;
 const folderStatusText = document.getElementById('folder-status-text') as HTMLSpanElement;
 const folderActionBtn = document.getElementById('folder-action-btn') as HTMLButtonElement;
 
 const selectedTabIds = new Set<number>();
 let currentSuggestedMatch = '';
 let currentFolderNeedsPerm = false;
+let isUnlinkedNewPage = false;
 
 function showToast(message: string, isError = false): void {
   toastEl.textContent = message;
@@ -171,6 +176,12 @@ function renderAutomation(state: AutomationState): void {
 
 async function refreshFolderStatus(): Promise<void> {
   currentFolderNeedsPerm = false;
+  if (isUnlinkedNewPage) {
+    folderStatusBar.classList.add('hidden');
+    return;
+  }
+  folderStatusBar.classList.remove('hidden');
+
   const projId = projectSelect.value;
   if (!projId || projId === 'auto') {
     folderStatusText.textContent = 'Modo Auto: usará la carpeta asignada de cada URL';
@@ -242,6 +253,7 @@ folderActionBtn.addEventListener('click', async () => {
 });
 
 projectSelect.addEventListener('change', async () => {
+  isUnlinkedNewPage = false;
   if (projectSelect.value !== 'auto') {
     await setActiveProjectId(projectSelect.value);
   }
@@ -333,6 +345,11 @@ copyPickedBtn.addEventListener('click', async () => {
   showToast('Selector copiado al portapapeles.');
 });
 
+clearPickedBtn.addEventListener('click', async () => {
+  await setLastPickedSelector(null);
+  pickedBox.classList.add('hidden');
+});
+
 startAutoBtn.addEventListener('click', async () => {
   const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!active?.id) {
@@ -358,12 +375,14 @@ stopAutoBtn.addEventListener('click', async () => {
 async function detectActiveTabProject(): Promise<void> {
   const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!active?.url || !/^https?:/i.test(active.url)) {
+    isUnlinkedNewPage = false;
     newPageBox.classList.add('hidden');
     return;
   }
 
   const matched = await matchProjectForUrl(active.url);
   if (matched) {
+    isUnlinkedNewPage = false;
     projectSelect.value = matched.id;
     await setActiveProjectId(matched.id);
     newPageBox.classList.add('hidden');
@@ -372,20 +391,27 @@ async function detectActiveTabProject(): Promise<void> {
 
   currentSuggestedMatch = suggestUrlMatch(active.url);
   if (currentSuggestedMatch) {
+    isUnlinkedNewPage = true;
     newPageMatchEl.textContent = currentSuggestedMatch;
-    newPageNameInput.value = (active.title || currentSuggestedMatch).slice(0, 48).trim();
+    const cleanTitle = (active.title || currentSuggestedMatch)
+      .replace(/\s*[-|]\s*웹소설.*$/i, '')
+      .trim()
+      .slice(0, 48);
+    newPageNameInput.value = cleanTitle || currentSuggestedMatch;
     newPageBox.classList.remove('hidden');
   }
 }
 
-createLinkBtn.addEventListener('click', async () => {
+async function createLinkedProject(): Promise<ScrapeProject | null> {
   const name = newPageNameInput.value.trim();
-  if (!name || !currentSuggestedMatch) return;
+  if (!name || !currentSuggestedMatch) return null;
   const created: ScrapeProject = {
     id: uid('proj'),
     name,
     profileId: profileSelect.value,
     urlMatch: currentSuggestedMatch,
+    folderSubpath: name,
+    nextChapter: 1,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -393,8 +419,24 @@ createLinkBtn.addEventListener('click', async () => {
   await setActiveProjectId(created.id);
   await loadSelectors();
   projectSelect.value = created.id;
+  isUnlinkedNewPage = false;
   newPageBox.classList.add('hidden');
-  showToast(`Carpeta "${name}" creada y vinculada.`);
+  await refreshFolderStatus();
+  return created;
+}
+
+createLinkBtn.addEventListener('click', async () => {
+  const created = await createLinkedProject();
+  if (created) {
+    showToast(`Carpeta "${created.name}" creada y vinculada.`);
+  }
+});
+
+createAndOpenBtn.addEventListener('click', async () => {
+  const created = await createLinkedProject();
+  if (created) {
+    chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
+  }
 });
 
 linkExistingBtn.addEventListener('click', async () => {
@@ -412,7 +454,9 @@ linkExistingBtn.addEventListener('click', async () => {
     updatedAt: Date.now(),
   };
   await saveProject(updated);
+  isUnlinkedNewPage = false;
   newPageBox.classList.add('hidden');
+  await refreshFolderStatus();
   showToast(`Página vinculada a "${target.name}".`);
 });
 
