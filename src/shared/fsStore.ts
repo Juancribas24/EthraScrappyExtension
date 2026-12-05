@@ -1,4 +1,4 @@
-import { saveProject } from './storage';
+import { getAppSettings, saveProject } from './storage';
 import type { ChapterPrefix, ScrapeProject } from './types';
 
 const DB_NAME = 'ethra_scrappy_fs';
@@ -164,11 +164,12 @@ export async function downloadChapterToSubfolder(
   title: string,
   text: string,
 ): Promise<{ filename: string; number: number }> {
+  const settings = await getAppSettings();
   const num = Math.max(1, project.nextChapter ?? 1);
   const prefix: ChapterPrefix = project.chapterPrefix ?? 'capitulo_';
   const sub = sanitizeSubfolder(project.folderSubpath || project.name || 'novela');
   const chapterFile = formatChapterFilename(num, prefix);
-  const filename = `EthraScrappy/${sub}/${chapterFile}`;
+  const filename = settings.flatDownloadName ? chapterFile : `EthraScrappy/${sub}/${chapterFile}`;
   const content = `${title.trim()}\n\n${text.trim()}\n`;
   const dataUrl = `data:text/markdown;charset=utf-8,${encodeURIComponent(content)}`;
 
@@ -185,5 +186,5 @@ export async function downloadChapterToSubfolder(
     updatedAt: Date.now(),
   });
 
-  return { filename, number: num };
+  return { filename: chapterFile, number: num };
 }

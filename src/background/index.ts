@@ -1,14 +1,23 @@
-import { checkWritePermission, downloadChapterToSubfolder, getProjectDirHandle } from '../shared/fsStore';
+import JSZip from 'jszip';
+import {
+  checkWritePermission,
+  downloadChapterToSubfolder,
+  formatChapterFilename,
+  getProjectDirHandle,
+  sanitizeSubfolder,
+} from '../shared/fsStore';
 import {
   DEFAULT_PROFILE,
   INITIAL_AUTOMATION_STATE,
   addItem,
   getActiveProjectId,
+  getAppSettings,
   getAutomationState,
   getProfiles,
   getProjects,
   matchProfileForUrl,
   matchProjectForUrl,
+  saveProject,
   setAutomationState,
   setLastPickedSelector,
 } from '../shared/storage';
@@ -79,15 +88,25 @@ async function scrapeSingleTab(
     return { ok: false, error: result.error ?? 'Error al extraer contenido.' };
   }
 
-  await addItem({
-    projectId: resolvedProjectId,
-    profileId: profile.id,
-    url: result.url,
-    title: result.title,
-    text: result.text,
-    html: result.html,
-    nextUrl: result.nextUrl,
-  });
+  const [settings, projects, handle] = await Promise.all([
+    getAppSettings(),
+    getProjects(),
+    getProjectDirHandle(resolvedProjectId).catch(() => null),
+  ]);
+  const proj = projects.find((p) => p.id === resolvedProjectId);
+  const hasDirectTarget = Boolean(handle || proj?.folderSubpath);
+
+  if (!settings.skipBrowserHistory || !hasDirectTarget) {
+    await addItem({
+      projectId: resolvedProjectId,
+      profileId: profile.id,
+      url: result.url,
+      title: result.title,
+      text: result.text,
+      html: result.html,
+      nextUrl: result.nextUrl,
+    });
+  }
 
   return { ok: true, projectId: resolvedProjectId, title: result.title, result };
 }
@@ -170,6 +189,8 @@ async function runAutomation(
   });
 
   let pagesScraped = 0;
+  const zipBatch: Array<{ filename: string; content: string }> = [];
+  let zipProjectId: string | null = null;
 
   try {
     while (!stopRequested && pagesScraped < maxPages) {
@@ -190,7 +211,7 @@ async function runAutomation(
           lastError: extracted.error ?? 'Error desconocido',
           startedAt: Date.now(),
         });
-        return;
+        break;
       }
 
       const { profile, result } = extracted;
@@ -202,27 +223,53 @@ async function runAutomation(
         consecutiveSameContent = 0;
 
         const resolvedProjectId = await resolveProjectId(projectId, currentUrl);
-        await addItem({
-          projectId: resolvedProjectId,
-          profileId: profile.id,
-          url: result.url,
-          title: result.title,
-          text: result.text,
-          html: result.html,
-          nextUrl: result.nextUrl,
-        });
+        zipProjectId = resolvedProjectId;
 
-        // If no writable FileSystemDirectoryHandle is active, auto-download via chrome.downloads when folderSubpath is set
-        const handle = await getProjectDirHandle(resolvedProjectId).catch(() => null);
+        const [settings, projects, handle] = await Promise.all([
+          getAppSettings(),
+          getProjects(),
+          getProjectDirHandle(resolvedProjectId).catch(() => null),
+        ]);
+        const proj = projects.find((p) => p.id === resolvedProjectId);
         const canUseHandle = handle
           ? await checkWritePermission(handle, false).catch(() => false)
           : false;
-        if (!canUseHandle) {
-          const projects = await getProjects();
-          const proj = projects.find((p) => p.id === resolvedProjectId);
-          if (proj?.folderSubpath) {
+        const hasDirectTarget = Boolean(canUseHandle || proj?.folderSubpath || settings.autoZipOnFinish);
+
+        if (!settings.skipBrowserHistory || !hasDirectTarget) {
+          await addItem({
+            projectId: resolvedProjectId,
+            profileId: profile.id,
+            url: result.url,
+            title: result.title,
+            text: result.text,
+            html: result.html,
+            nextUrl: result.nextUrl,
+          });
+        }
+
+        if (settings.autoZipOnFinish) {
+          const baseNum = Math.max(1, proj?.nextChapter ?? 1);
+          const capNum = baseNum + zipBatch.length;
+          const chapterFile = formatChapterFilename(capNum, proj?.chapterPrefix ?? 'capitulo_');
+          zipBatch.push({
+            filename: chapterFile,
+            content: `${result.title.trim()}\n\n${result.text.trim()}\n`,
+          });
+        } else if (canUseHandle) {
+          const written = await chrome.runtime
+            .sendMessage({
+              type: 'WRITE_TO_FOLDER',
+              projectId: resolvedProjectId,
+              title: result.title,
+              text: result.text,
+            } satisfies RuntimeMessage)
+            .catch(() => ({ ok: false }));
+          if (!written?.ok && proj?.folderSubpath) {
             await downloadChapterToSubfolder(proj, result.title, result.text);
           }
+        } else if (proj?.folderSubpath) {
+          await downloadChapterToSubfolder(proj, result.title, result.text);
         }
 
         pagesScraped++;
@@ -276,7 +323,31 @@ async function runAutomation(
       running: false,
       lastError: err instanceof Error ? err.message : String(err),
     });
-    return;
+  }
+
+  if (zipBatch.length > 0 && zipProjectId) {
+    const projects = await getProjects();
+    const proj = projects.find((p) => p.id === zipProjectId);
+    const zip = new JSZip();
+    for (const entry of zipBatch) {
+      zip.file(entry.filename, entry.content);
+    }
+    const base64 = await zip.generateAsync({ type: 'base64' });
+    const zipName = `${sanitizeSubfolder(proj?.folderSubpath || proj?.name || 'capitulos')}.zip`;
+    await chrome.downloads.download({
+      url: `data:application/zip;base64,${base64}`,
+      filename: zipName,
+      saveAs: false,
+      conflictAction: 'overwrite',
+    });
+    if (proj) {
+      const startNum = Math.max(1, proj.nextChapter ?? 1);
+      await saveProject({
+        ...proj,
+        nextChapter: startNum + zipBatch.length,
+        updatedAt: Date.now(),
+      });
+    }
   }
 
   const finalState = await getAutomationState();

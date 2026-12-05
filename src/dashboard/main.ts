@@ -10,16 +10,19 @@ import {
   writeChapterToFolder,
 } from '../shared/fsStore';
 import {
+  clearAllItems,
   clearProjectItems,
   deleteItem,
   deleteProfile,
   deleteProject,
   getActiveProjectId,
+  getAppSettings,
   getAutomationState,
   getItems,
   getLastPickedSelector,
   getProfiles,
   getProjects,
+  saveAppSettings,
   saveProfile,
   saveProject,
   setActiveProjectId,
@@ -775,6 +778,35 @@ async function pollAutomation(): Promise<void> {
   }
 }
 
+async function loadAppSettingsUi(): Promise<void> {
+  const s = await getAppSettings();
+  const skipEl = document.getElementById('set-skip-history') as HTMLInputElement;
+  const flatEl = document.getElementById('set-flat-name') as HTMLInputElement;
+  const zipEl = document.getElementById('set-auto-zip') as HTMLInputElement;
+  skipEl.checked = s.skipBrowserHistory;
+  flatEl.checked = s.flatDownloadName;
+  zipEl.checked = s.autoZipOnFinish;
+
+  const persist = async () => {
+    await saveAppSettings({
+      skipBrowserHistory: skipEl.checked,
+      flatDownloadName: flatEl.checked,
+      autoZipOnFinish: zipEl.checked,
+    });
+    toast('Preferencias guardadas.');
+  };
+  skipEl.onchange = persist;
+  flatEl.onchange = persist;
+  zipEl.onchange = persist;
+}
+
+document.getElementById('clear-all-history')!.addEventListener('click', async () => {
+  await clearAllItems();
+  currentItemId = '';
+  toast('Historial del navegador vaciado.');
+  await loadProjectsView();
+});
+
 async function init(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const linkUrl = params.get('linkUrl')?.trim() || '';
@@ -783,28 +815,37 @@ async function init(): Promise<void> {
     document.getElementById('link-url-target')!.textContent = linkUrl;
     document.getElementById('link-url-banner')!.classList.remove('hidden');
   }
-  await Promise.all([loadProjectsView(), loadProfilesView(), loadTabSelects(), loadPickedBanner()]);
+  await Promise.all([
+    loadAppSettingsUi(),
+    loadProjectsView(),
+    loadProfilesView(),
+    loadTabSelects(),
+    loadPickedBanner(),
+  ]);
   await pollAutomation();
   setInterval(pollAutomation, 1200);
 }
 
-// Auto-write newly scraped items (e.g. from Auto-Paginar) to assigned folder while Dashboard is open
-chrome.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== 'local' || !changes.ethra_items) return;
-  const oldList = (changes.ethra_items.oldValue as ScrapedItem[] | undefined) ?? [];
-  const newList = (changes.ethra_items.newValue as ScrapedItem[] | undefined) ?? [];
-  if (newList.length <= oldList.length) return;
-
-  const oldIds = new Set(oldList.map((i) => i.id));
-  const added = newList.filter((i) => !oldIds.has(i.id));
-  for (const item of added) {
-    const handle = await getProjectDirHandle(item.projectId);
-    if (!handle) continue;
-    const ok = await checkWritePermission(handle, false);
-    if (!ok) continue;
-    await writeChapterToFolder(handle, item.title, item.text);
+chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
+  if (msg.type === 'WRITE_TO_FOLDER') {
+    (async () => {
+      const handle = await getProjectDirHandle(msg.projectId);
+      if (!handle) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const ok = await checkWritePermission(handle, false);
+      if (!ok) {
+        sendResponse({ ok: false });
+        return;
+      }
+      await writeChapterToFolder(handle, msg.title, msg.text);
+      await loadProjectsView();
+      sendResponse({ ok: true });
+    })();
+    return true;
   }
-  await loadProjectsView();
+  return false;
 });
 
 init();

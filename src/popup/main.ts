@@ -8,11 +8,13 @@ import {
 } from '../shared/fsStore';
 import {
   getActiveProjectId,
+  getAppSettings,
   getAutomationState,
   getLastPickedSelector,
   getProfiles,
   getProjects,
   matchProjectForUrl,
+  saveAppSettings,
   saveProject,
   setActiveProjectId,
   setLastPickedSelector,
@@ -34,6 +36,7 @@ const pickedSelector = document.getElementById('picked-selector') as HTMLElement
 const copyPickedBtn = document.getElementById('copy-picked') as HTMLButtonElement;
 const clearPickedBtn = document.getElementById('clear-picked') as HTMLButtonElement;
 const maxPagesInput = document.getElementById('max-pages') as HTMLInputElement;
+const popupAutoZip = document.getElementById('popup-auto-zip') as HTMLInputElement;
 const startAutoBtn = document.getElementById('start-auto') as HTMLButtonElement;
 const stopAutoBtn = document.getElementById('stop-auto') as HTMLButtonElement;
 const autoStatus = document.getElementById('auto-status') as HTMLParagraphElement;
@@ -443,8 +446,19 @@ createAndOpenBtn.addEventListener('click', () => {
   chrome.tabs.create({ url: chrome.runtime.getURL(`dashboard.html?${params.toString()}`) });
 });
 
+popupAutoZip.addEventListener('change', async () => {
+  const settings = await getAppSettings();
+  await saveAppSettings({ ...settings, autoZipOnFinish: popupAutoZip.checked });
+});
+
 async function init(): Promise<void> {
-  await Promise.all([loadSelectors(), loadOpenTabs(), refreshPicked()]);
+  const [, , , settings] = await Promise.all([
+    loadSelectors(),
+    loadOpenTabs(),
+    refreshPicked(),
+    getAppSettings(),
+  ]);
+  popupAutoZip.checked = settings.autoZipOnFinish;
   await detectActiveTabProject();
   await refreshFolderStatus();
   renderAutomation(await getAutomationState());

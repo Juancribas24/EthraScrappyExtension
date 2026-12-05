@@ -1,4 +1,5 @@
 import {
+  AppSettings,
   AutomationState,
   PickedSelectorInfo,
   ScrapeProject,
@@ -13,7 +14,14 @@ const KEYS = {
   AUTOMATION: 'ethra_automation',
   LAST_PICKED: 'ethra_last_picked',
   ACTIVE_PROJECT: 'ethra_active_project',
+  SETTINGS: 'ethra_settings',
 } as const;
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  skipBrowserHistory: true,
+  flatDownloadName: true,
+  autoZipOnFinish: false,
+};
 
 export const DEFAULT_PROFILE: SiteProfile = {
   id: 'default-auto',
@@ -239,6 +247,22 @@ export async function clearProjectItems(projectId: string): Promise<void> {
   await chrome.storage.local.set({
     [KEYS.ITEMS]: all.filter((i) => i.projectId !== projectId),
   });
+}
+
+export async function clearAllItems(): Promise<void> {
+  await chrome.storage.local.set({ [KEYS.ITEMS]: [] });
+}
+
+export async function getAppSettings(): Promise<AppSettings> {
+  const res = await chrome.storage.local.get(KEYS.SETTINGS);
+  return {
+    ...DEFAULT_APP_SETTINGS,
+    ...((res[KEYS.SETTINGS] as Partial<AppSettings> | undefined) ?? {}),
+  };
+}
+
+export async function saveAppSettings(next: AppSettings): Promise<void> {
+  await chrome.storage.local.set({ [KEYS.SETTINGS]: next });
 }
 
 export async function getAutomationState(): Promise<AutomationState> {

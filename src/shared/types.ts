@@ -15,6 +15,12 @@ export interface SiteProfile {
 
 export type ChapterPrefix = 'capitulo_' | '';
 
+export interface AppSettings {
+  skipBrowserHistory: boolean;
+  flatDownloadName: boolean;
+  autoZipOnFinish: boolean;
+}
+
 export interface ScrapeProject {
   id: string;
   name: string;
@@ -94,4 +100,5 @@ export type RuntimeMessage =
       maxPages: number;
     }
   | { type: 'STOP_AUTOMATION' }
-  | { type: 'GET_AUTOMATION_STATE' };
+  | { type: 'GET_AUTOMATION_STATE' }
+  | { type: 'WRITE_TO_FOLDER'; projectId: string; title: string; text: string };
