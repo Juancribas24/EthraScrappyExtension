@@ -21,6 +21,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   skipBrowserHistory: true,
   flatDownloadName: true,
   autoZipOnFinish: false,
+  saveImages: true,
+  skipDuplicateImages: true,
 };
 
 export const DEFAULT_PROFILE: SiteProfile = {
@@ -160,6 +162,7 @@ export async function deleteProject(id: string): Promise<ScrapeProject[]> {
   await chrome.storage.local.set({
     [KEYS.ITEMS]: items.filter((item) => item.projectId !== id),
   });
+  await clearProjectSeenImages(id);
   return final;
 }
 
@@ -247,10 +250,20 @@ export async function clearProjectItems(projectId: string): Promise<void> {
   await chrome.storage.local.set({
     [KEYS.ITEMS]: all.filter((i) => i.projectId !== projectId),
   });
+  await clearProjectSeenImages(projectId);
 }
 
 export async function clearAllItems(): Promise<void> {
-  await chrome.storage.local.set({ [KEYS.ITEMS]: [] });
+  await chrome.storage.local.set({ [KEYS.ITEMS]: [], ethra_seen_images: {} });
+}
+
+async function clearProjectSeenImages(projectId: string): Promise<void> {
+  const res = await chrome.storage.local.get('ethra_seen_images');
+  const map = (res.ethra_seen_images as Record<string, unknown> | undefined) ?? {};
+  if (projectId in map) {
+    delete map[projectId];
+    await chrome.storage.local.set({ ethra_seen_images: map });
+  }
 }
 
 export async function getAppSettings(): Promise<AppSettings> {

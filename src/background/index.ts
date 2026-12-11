@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { processChapterImages } from '../shared/imageStore';
 import {
   checkWritePermission,
   downloadChapterToSubfolder,
@@ -106,6 +107,7 @@ async function scrapeSingleTab(
       title: result.title,
       text: result.text,
       html: result.html,
+      images: result.images,
       nextUrl: result.nextUrl,
     });
   }
@@ -197,6 +199,7 @@ async function runAutomation(
 
   let pagesScraped = 0;
   const zipBatch: Array<{ filename: string; content: string }> = [];
+  const zipImages: Array<{ filename: string; bytes: Uint8Array }> = [];
   let zipProjectId: string | null = null;
 
   try {
@@ -253,6 +256,7 @@ async function runAutomation(
             title: result.title,
             text: result.text,
             html: result.html,
+            images: result.images,
             nextUrl: result.nextUrl,
           });
         }
@@ -265,10 +269,22 @@ async function runAutomation(
             titleNum !== null &&
             (baseNum <= 1 || titleNum >= baseNum - 1);
           const capNum = canUseTitle ? titleNum : baseNum + zipBatch.length;
-          const chapterFile = formatChapterFilename(capNum, proj?.chapterPrefix ?? 'capitulo_');
+          const prefix = proj?.chapterPrefix ?? 'capitulo_';
+          const chapterFile = formatChapterFilename(capNum, prefix);
+          const processed = await processChapterImages({
+            projectId: resolvedProjectId,
+            chapterBase: `${prefix}${capNum}`,
+            text: result.text,
+            images: result.images,
+            saveImages: settings.saveImages,
+            skipDuplicates: settings.skipDuplicateImages,
+          });
+          for (const img of processed.savedImages) {
+            zipImages.push({ filename: img.filename, bytes: img.bytes });
+          }
           zipBatch.push({
             filename: chapterFile,
-            content: `${result.title.trim()}\n\n${result.text.trim()}\n`,
+            content: `${result.title.trim()}\n\n${processed.text.trim()}\n`,
           });
         } else if (canUseHandle && handle) {
           let wroteDirect = false;
@@ -280,6 +296,7 @@ async function runAutomation(
               undefined,
               proj?.chapterPrefix ?? 'capitulo_',
               proj,
+              result.images,
             );
             wroteDirect = true;
           } catch {
@@ -289,15 +306,16 @@ async function runAutomation(
                 projectId: resolvedProjectId,
                 title: result.title,
                 text: result.text,
+                images: result.images,
               } satisfies RuntimeMessage)
               .catch(() => ({ ok: false }));
             wroteDirect = Boolean(msgRes?.ok);
           }
           if (!wroteDirect && proj?.folderSubpath) {
-            await downloadChapterToSubfolder(proj, result.title, result.text);
+            await downloadChapterToSubfolder(proj, result.title, result.text, result.images);
           }
         } else if (proj?.folderSubpath) {
-          await downloadChapterToSubfolder(proj, result.title, result.text);
+          await downloadChapterToSubfolder(proj, result.title, result.text, result.images);
         }
 
         pagesScraped++;
@@ -359,6 +377,9 @@ async function runAutomation(
     const zip = new JSZip();
     for (const entry of zipBatch) {
       zip.file(entry.filename, entry.content);
+    }
+    for (const img of zipImages) {
+      zip.file(`images/${img.filename}`, img.bytes);
     }
     const base64 = await zip.generateAsync({ type: 'base64' });
     const zipName = `${sanitizeSubfolder(proj?.folderSubpath || proj?.name || 'capitulos')}.zip`;

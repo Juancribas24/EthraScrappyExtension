@@ -20,6 +20,8 @@ export interface AppSettings {
   skipBrowserHistory: boolean;
   flatDownloadName: boolean;
   autoZipOnFinish: boolean;
+  saveImages: boolean;
+  skipDuplicateImages: boolean;
 }
 
 export interface ScrapeProject {
@@ -37,6 +39,16 @@ export interface ScrapeProject {
   updatedAt: number;
 }
 
+export interface ExtractedImage {
+  id: string;
+  url: string;
+  alt: string;
+  filenameHint?: string;
+  isCover?: boolean;
+  width?: number;
+  height?: number;
+}
+
 export interface ScrapedItem {
   id: string;
   projectId: string;
@@ -45,6 +57,7 @@ export interface ScrapedItem {
   title: string;
   text: string;
   html?: string;
+  images?: ExtractedImage[];
   nextUrl: string | null;
   scrapedAt: number;
   order: number;
@@ -77,6 +90,7 @@ export interface ExtractResult {
   title: string;
   text: string;
   html?: string;
+  images?: ExtractedImage[];
   nextUrl: string | null;
   hasNextElement: boolean;
   error?: string;
@@ -105,4 +119,4 @@ export type RuntimeMessage =
     }
   | { type: 'STOP_AUTOMATION' }
   | { type: 'GET_AUTOMATION_STATE' }
-  | { type: 'WRITE_TO_FOLDER'; projectId: string; title: string; text: string };
+  | { type: 'WRITE_TO_FOLDER'; projectId: string; title: string; text: string; images?: ExtractedImage[] };

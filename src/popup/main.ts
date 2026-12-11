@@ -21,7 +21,13 @@ import {
   suggestUrlMatch,
   uid,
 } from '../shared/storage';
-import type { AutomationState, ExtractResult, RuntimeMessage, ScrapeProject } from '../shared/types';
+import type {
+  AutomationState,
+  ExtractedImage,
+  ExtractResult,
+  RuntimeMessage,
+  ScrapeProject,
+} from '../shared/types';
 
 const projectSelect = document.getElementById('project-select') as HTMLSelectElement;
 const profileSelect = document.getElementById('profile-select') as HTMLSelectElement;
@@ -233,6 +239,7 @@ async function tryWriteToAssignedFolder(
   projectId: string,
   title: string,
   text: string,
+  images?: ExtractedImage[],
 ): Promise<string | null> {
   const [handle, projects] = await Promise.all([
     getProjectDirHandle(projectId),
@@ -250,14 +257,17 @@ async function tryWriteToAssignedFolder(
         undefined,
         proj?.chapterPrefix ?? 'capitulo_',
         proj,
+        images,
       );
-      return `${written.filename} (${handle.name})`;
+      return written.imagesSaved > 0
+        ? `${written.filename} + ${written.imagesSaved} img (${handle.name})`
+        : `${written.filename} (${handle.name})`;
     }
   }
 
   if (proj?.folderSubpath) {
-    const dl = await downloadChapterToSubfolder(proj, title, text);
-    return dl.filename;
+    const dl = await downloadChapterToSubfolder(proj, title, text, images);
+    return dl.imagesSaved > 0 ? `${dl.filename} + ${dl.imagesSaved} img` : dl.filename;
   }
   return null;
 }
@@ -329,7 +339,12 @@ scrapeCurrentBtn.addEventListener('click', async () => {
 
     if (res.ok && res.result) {
       const savedFile = res.projectId
-        ? await tryWriteToAssignedFolder(res.projectId, res.result.title, res.result.text)
+        ? await tryWriteToAssignedFolder(
+            res.projectId,
+            res.result.title,
+            res.result.text,
+            res.result.images,
+          )
         : null;
       await refreshFolderStatus();
       showToast(savedFile ? `Guardado: ${savedFile}` : `Guardado: ${res.title}`);
@@ -360,7 +375,12 @@ scrapeSelectedBtn.addEventListener('click', async () => {
       if (r.ok && r.result) {
         okCount++;
         if (r.projectId) {
-          const saved = await tryWriteToAssignedFolder(r.projectId, r.result.title, r.result.text);
+          const saved = await tryWriteToAssignedFolder(
+            r.projectId,
+            r.result.title,
+            r.result.text,
+            r.result.images,
+          );
           if (saved) fileCount++;
         }
       }

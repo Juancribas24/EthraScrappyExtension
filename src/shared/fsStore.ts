@@ -1,5 +1,6 @@
+import { bytesToDataUrl, processChapterImages } from './imageStore';
 import { getAppSettings, saveProject } from './storage';
-import type { ChapterPrefix, NumberingMode, ScrapeProject } from './types';
+import type { ChapterPrefix, ExtractedImage, NumberingMode, ScrapeProject } from './types';
 
 const DB_NAME = 'ethra_scrappy_fs';
 const STORE_NAME = 'dir_handles';
@@ -220,8 +221,18 @@ export async function writeChapterToFolder(
   forcedNumber?: number,
   fallbackPrefix: ChapterPrefix = 'capitulo_',
   project?: ScrapeProject,
-): Promise<{ filename: string; number: number; fingerprint: string; prefix: ChapterPrefix }> {
-  const info = await getNextChapterInfo(handle, fallbackPrefix);
+  images?: ExtractedImage[],
+): Promise<{
+  filename: string;
+  number: number;
+  fingerprint: string;
+  prefix: ChapterPrefix;
+  imagesSaved: number;
+}> {
+  const [info, settings] = await Promise.all([
+    getNextChapterInfo(handle, fallbackPrefix),
+    getAppSettings(),
+  ]);
   const { num, fingerprint } = resolveChapterNumber({
     title,
     text,
@@ -234,9 +245,32 @@ export async function writeChapterToFolder(
   });
   const prefix = info.maxNum > 0 ? info.prefix : fallbackPrefix;
   const filename = formatChapterFilename(num, prefix);
+  const chapterBase = `${prefix}${num}`;
+
+  const processed = await processChapterImages({
+    projectId: project?.id,
+    chapterBase,
+    text,
+    images,
+    saveImages: settings.saveImages,
+    skipDuplicates: settings.skipDuplicateImages,
+  });
+
+  if (processed.savedImages.length > 0) {
+    const imagesDir = await handle.getDirectoryHandle('images', { create: true });
+    for (const img of processed.savedImages) {
+      const imgHandle = await imagesDir.getFileHandle(img.filename, { create: true });
+      const imgWritable = await imgHandle.createWritable();
+      const copy = new Uint8Array(img.bytes.byteLength);
+      copy.set(img.bytes);
+      await imgWritable.write(copy.buffer);
+      await imgWritable.close();
+    }
+  }
+
   const fileHandle = await handle.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
-  await writable.write(`${title.trim()}\n\n${text.trim()}\n`);
+  await writable.write(`${title.trim()}\n\n${processed.text.trim()}\n`);
   await writable.close();
   if (project) {
     await saveProject({
@@ -248,7 +282,7 @@ export async function writeChapterToFolder(
       updatedAt: Date.now(),
     });
   }
-  return { filename, number: num, fingerprint, prefix };
+  return { filename, number: num, fingerprint, prefix, imagesSaved: processed.savedImages.length };
 }
 
 export function sanitizeSubfolder(name: string): string {
@@ -264,7 +298,8 @@ export async function downloadChapterToSubfolder(
   project: ScrapeProject,
   title: string,
   text: string,
-): Promise<{ filename: string; number: number }> {
+  images?: ExtractedImage[],
+): Promise<{ filename: string; number: number; imagesSaved: number }> {
   const settings = await getAppSettings();
   const baseNext = Math.max(1, project.nextChapter ?? 1);
   const { num, fingerprint } = resolveChapterNumber({
@@ -279,8 +314,31 @@ export async function downloadChapterToSubfolder(
   const prefix: ChapterPrefix = project.chapterPrefix ?? 'capitulo_';
   const sub = sanitizeSubfolder(project.folderSubpath || project.name || 'novela');
   const chapterFile = formatChapterFilename(num, prefix);
+  const chapterBase = `${prefix}${num}`;
+
+  const processed = await processChapterImages({
+    projectId: project.id,
+    chapterBase,
+    text,
+    images,
+    saveImages: settings.saveImages,
+    skipDuplicates: settings.skipDuplicateImages,
+  });
+
+  for (const img of processed.savedImages) {
+    const imgFilename = settings.flatDownloadName
+      ? `images/${img.filename}`
+      : `EthraScrappy/${sub}/images/${img.filename}`;
+    await chrome.downloads.download({
+      url: bytesToDataUrl(img.bytes, img.mimeType),
+      filename: imgFilename,
+      saveAs: false,
+      conflictAction: 'overwrite',
+    });
+  }
+
   const filename = settings.flatDownloadName ? chapterFile : `EthraScrappy/${sub}/${chapterFile}`;
-  const content = `${title.trim()}\n\n${text.trim()}\n`;
+  const content = `${title.trim()}\n\n${processed.text.trim()}\n`;
   const dataUrl = `data:text/markdown;charset=utf-8,${encodeURIComponent(content)}`;
 
   await chrome.downloads.download({
@@ -298,5 +356,5 @@ export async function downloadChapterToSubfolder(
     updatedAt: Date.now(),
   });
 
-  return { filename: chapterFile, number: num };
+  return { filename: chapterFile, number: num, imagesSaved: processed.savedImages.length };
 }

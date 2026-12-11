@@ -1,5 +1,10 @@
 import JSZip from 'jszip';
 import {
+  createImageDedupeSession,
+  processChapterImages,
+  renderImagePlaceholdersWithUrls,
+} from '../shared/imageStore';
+import {
   checkWritePermission,
   detectFolderChapters,
   formatChapterFilename,
@@ -246,7 +251,7 @@ function renderPreview(item: ScrapedItem | null): void {
   titleEl.textContent = item.title;
   urlEl.textContent = item.url;
   urlEl.href = item.url;
-  textEl.textContent = item.text;
+  textEl.textContent = renderImagePlaceholdersWithUrls(item.text, item.images);
   copyBtn.disabled = false;
   delBtn.disabled = false;
 }
@@ -547,7 +552,9 @@ document.getElementById('create-project')!.addEventListener('click', async () =>
 document.getElementById('copy-preview')!.addEventListener('click', async () => {
   const item = projectItems.find((i) => i.id === currentItemId);
   if (!item) return;
-  await navigator.clipboard.writeText(`${item.title}\n\n${item.text}`);
+  await navigator.clipboard.writeText(
+    `${item.title}\n\n${renderImagePlaceholdersWithUrls(item.text, item.images)}`,
+  );
   toast('Texto copiado al portapapeles.');
 });
 
@@ -600,12 +607,27 @@ document.getElementById('export-json')!.addEventListener('click', () => {
 
 document.getElementById('export-zip')!.addEventListener('click', async () => {
   if (projectItems.length === 0) return toast('No hay elementos para exportar.', true);
+  const settings = await getAppSettings();
+  const session = createImageDedupeSession();
   const zip = new JSZip();
-  projectItems.forEach((item, idx) => {
+  for (let idx = 0; idx < projectItems.length; idx++) {
+    const item = projectItems[idx];
     const num = String(idx + 1).padStart(4, '0');
     const filename = `${num} - ${sanitizeFilename(item.title)}.md`;
-    zip.file(filename, `${item.title}\n\n${item.text}\n`);
-  });
+    const processed = await processChapterImages({
+      chapterBase: num,
+      text: item.text,
+      images: item.images,
+      saveImages: settings.saveImages,
+      skipDuplicates: settings.skipDuplicateImages,
+      session,
+      persistSeen: false,
+    });
+    for (const img of processed.savedImages) {
+      zip.file(`images/${img.filename}`, img.bytes);
+    }
+    zip.file(filename, `${item.title}\n\n${processed.text}\n`);
+  }
   const blob = await zip.generateAsync({ type: 'blob' });
   const proj = allProjects.find((p) => p.id === currentProjectId);
   downloadBlob(blob, `${sanitizeFilename(proj?.name ?? 'proyecto')}.zip`);
@@ -625,14 +647,39 @@ document.getElementById('export-folder')!.addEventListener('click', async () => 
     const proj = allProjects.find((p) => p.id === currentProjectId);
     const subDirName = sanitizeFilename(proj?.name ?? 'proyecto');
     const targetDir = await rootDir.getDirectoryHandle(subDirName, { create: true });
+    const settings = await getAppSettings();
+    const session = createImageDedupeSession();
+    let imagesDir: FileSystemDirectoryHandle | null = null;
 
     for (let idx = 0; idx < projectItems.length; idx++) {
       const item = projectItems[idx];
       const num = String(idx + 1).padStart(4, '0');
       const filename = `${num} - ${sanitizeFilename(item.title)}.md`;
+      const processed = await processChapterImages({
+        chapterBase: num,
+        text: item.text,
+        images: item.images,
+        saveImages: settings.saveImages,
+        skipDuplicates: settings.skipDuplicateImages,
+        session,
+        persistSeen: false,
+      });
+      if (processed.savedImages.length > 0) {
+        if (!imagesDir) {
+          imagesDir = await targetDir.getDirectoryHandle('images', { create: true });
+        }
+        for (const img of processed.savedImages) {
+          const imgHandle = await imagesDir.getFileHandle(img.filename, { create: true });
+          const imgWritable = await imgHandle.createWritable();
+          const copy = new Uint8Array(img.bytes.byteLength);
+          copy.set(img.bytes);
+          await imgWritable.write(copy.buffer);
+          await imgWritable.close();
+        }
+      }
       const fileHandle = await targetDir.getFileHandle(filename, { create: true });
       const writable = await fileHandle.createWritable();
-      await writable.write(`${item.title}\n\n${item.text}\n`);
+      await writable.write(`${item.title}\n\n${processed.text}\n`);
       await writable.close();
     }
     toast(`Guardados ${projectItems.length} archivos en "${subDirName}/".`);
@@ -909,21 +956,29 @@ async function loadAppSettingsUi(): Promise<void> {
   const skipEl = document.getElementById('set-skip-history') as HTMLInputElement;
   const flatEl = document.getElementById('set-flat-name') as HTMLInputElement;
   const zipEl = document.getElementById('set-auto-zip') as HTMLInputElement;
+  const saveImgEl = document.getElementById('set-save-images') as HTMLInputElement;
+  const skipDupImgEl = document.getElementById('set-skip-dup-images') as HTMLInputElement;
   skipEl.checked = s.skipBrowserHistory;
   flatEl.checked = s.flatDownloadName;
   zipEl.checked = s.autoZipOnFinish;
+  saveImgEl.checked = s.saveImages;
+  skipDupImgEl.checked = s.skipDuplicateImages;
 
   const persist = async () => {
     await saveAppSettings({
       skipBrowserHistory: skipEl.checked,
       flatDownloadName: flatEl.checked,
       autoZipOnFinish: zipEl.checked,
+      saveImages: saveImgEl.checked,
+      skipDuplicateImages: skipDupImgEl.checked,
     });
     toast('Preferencias guardadas.');
   };
   skipEl.onchange = persist;
   flatEl.onchange = persist;
   zipEl.onchange = persist;
+  saveImgEl.onchange = persist;
+  skipDupImgEl.onchange = persist;
 
   const braveNote = document.getElementById('dash-brave-note')!;
   if (!('showDirectoryPicker' in window)) {
@@ -1002,6 +1057,7 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
         undefined,
         proj?.chapterPrefix ?? 'capitulo_',
         proj,
+        msg.images,
       );
       await loadProjectsView();
       sendResponse({ ok: true });

@@ -1,4 +1,10 @@
-import type { ExtractResult, PickedSelectorInfo, RuntimeMessage, SiteProfile } from '../shared/types';
+import type {
+  ExtractedImage,
+  ExtractResult,
+  PickedSelectorInfo,
+  RuntimeMessage,
+  SiteProfile,
+} from '../shared/types';
 
 declare global {
   interface Window {
@@ -45,6 +51,62 @@ function queryFirst(selectorsCsv: string): Element | null {
   return null;
 }
 
+function parseDimAttr(el: Element, ...attrs: string[]): number | undefined {
+  for (const attr of attrs) {
+    const raw = el.getAttribute(attr);
+    if (!raw) continue;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return undefined;
+}
+
+function extractImageInfo(imgEl: HTMLImageElement, index: number): ExtractedImage | null {
+  const dummySrc = imgEl.getAttribute('data-dummy-src')?.trim() || '';
+  const rawSrc = imgEl.getAttribute('src')?.trim() || '';
+  const dataSrc =
+    imgEl.getAttribute('data-src')?.trim() ||
+    imgEl.getAttribute('data-lazy-src')?.trim() ||
+    imgEl.getAttribute('data-original')?.trim() ||
+    '';
+
+  let chosen = rawSrc;
+  if (!chosen || chosen === dummySrc || (chosen.startsWith('data:') && dataSrc)) {
+    chosen = dataSrc || chosen;
+  }
+
+  if (!chosen) return null;
+  if (dummySrc && chosen === dummySrc) return null;
+  if (chosen.startsWith('data:image/svg+xml')) return null;
+
+  let resolvedUrl: string;
+  try {
+    resolvedUrl = new URL(chosen, location.href).href;
+  } catch {
+    return null;
+  }
+
+  const width = parseDimAttr(imgEl, 'data-width', 'width');
+  const height = parseDimAttr(imgEl, 'data-height', 'height');
+  if (width !== undefined && height !== undefined && width < 32 && height < 32) {
+    return null;
+  }
+
+  const alt = normalizeWhitespace(imgEl.getAttribute('alt') ?? '');
+  const filenameHint = imgEl.getAttribute('data-name')?.trim() || undefined;
+  const isCover = imgEl.getAttribute('data-is-cover') === 'true';
+
+  return {
+    id: `img_${index}`,
+    url: resolvedUrl,
+    alt,
+    filenameHint,
+    isCover,
+    width,
+    height,
+  };
+}
+
 function extractFromDocument(profile: SiteProfile, includeHtml = false): ExtractResult {
   try {
     const titleEl = profile.titleSelector ? queryFirst(profile.titleSelector) : null;
@@ -74,14 +136,74 @@ function extractFromDocument(profile: SiteProfile, includeHtml = false): Extract
       }
     }
 
+    const images: ExtractedImage[] = [];
+    const registerImage = (imgEl: HTMLImageElement): string | null => {
+      const info = extractImageInfo(imgEl, images.length);
+      if (!info) return null;
+      images.push(info);
+      return `[[ETHRA_IMG:${info.id}]]`;
+    };
+
     let text = '';
     if (profile.extractMode === 'html') {
       text = clone.innerHTML.trim();
+      clone.querySelectorAll('img').forEach((img) => {
+        registerImage(img as HTMLImageElement);
+      });
     } else if (profile.extractMode === 'paragraphs') {
-      const blocks = Array.from(clone.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote'));
-      const lines = blocks
-        .map((el) => normalizeWhitespace(el.textContent ?? ''))
-        .filter((line) => line.length > 0);
+      const BLOCK_SELECTOR = 'p, h1, h2, h3, h4, h5, h6, li, blockquote';
+      const nodes = Array.from(clone.querySelectorAll(`${BLOCK_SELECTOR}, img`));
+      const lines: string[] = [];
+
+      for (const node of nodes) {
+        if (node.tagName === 'IMG') {
+          if (node.parentElement?.closest(BLOCK_SELECTOR)) continue;
+          const token = registerImage(node as HTMLImageElement);
+          if (token) lines.push(token);
+          continue;
+        }
+
+        if (node.querySelector('img') === null) {
+          const line = normalizeWhitespace(node.textContent ?? '');
+          if (line.length > 0) lines.push(line);
+          continue;
+        }
+
+        const parts: string[] = [];
+        let textBuf = '';
+        const flushText = () => {
+          const clean = normalizeWhitespace(textBuf);
+          if (clean) parts.push(clean);
+          textBuf = '';
+        };
+        const walk = (cur: Node) => {
+          if (cur.nodeType === Node.TEXT_NODE) {
+            textBuf += cur.textContent ?? '';
+            return;
+          }
+          if (cur.nodeType === Node.ELEMENT_NODE) {
+            const el = cur as Element;
+            if (el.tagName === 'IMG') {
+              flushText();
+              const token = registerImage(el as HTMLImageElement);
+              if (token) parts.push(token);
+              return;
+            }
+            if (el.tagName === 'BR') {
+              textBuf += '\n';
+              return;
+            }
+            for (const child of Array.from(el.childNodes)) {
+              walk(child);
+            }
+          }
+        };
+        walk(node);
+        flushText();
+        if (parts.length > 0) {
+          lines.push(parts.join('\n\n'));
+        }
+      }
 
       if (lines.length > 0) {
         if (title && lines[0] === title) {
@@ -90,9 +212,25 @@ function extractFromDocument(profile: SiteProfile, includeHtml = false): Extract
         text = lines.join('\n\n');
       } else {
         text = normalizeWhitespace(clone.innerText ?? clone.textContent ?? '');
+        const imgTokens: string[] = [];
+        clone.querySelectorAll('img').forEach((img) => {
+          const token = registerImage(img as HTMLImageElement);
+          if (token) imgTokens.push(token);
+        });
+        if (imgTokens.length > 0) {
+          text = [text, ...imgTokens].filter(Boolean).join('\n\n');
+        }
       }
     } else {
       text = normalizeWhitespace(clone.innerText ?? clone.textContent ?? '');
+      const imgTokens: string[] = [];
+      clone.querySelectorAll('img').forEach((img) => {
+        const token = registerImage(img as HTMLImageElement);
+        if (token) imgTokens.push(token);
+      });
+      if (imgTokens.length > 0) {
+        text = [text, ...imgTokens].filter(Boolean).join('\n\n');
+      }
     }
 
     if (profile.extractMode !== 'html' && title) {
@@ -127,6 +265,7 @@ function extractFromDocument(profile: SiteProfile, includeHtml = false): Extract
       title,
       text,
       html: includeHtml ? clone.innerHTML : undefined,
+      images: images.length > 0 ? images : undefined,
       nextUrl,
       hasNextElement,
     };
