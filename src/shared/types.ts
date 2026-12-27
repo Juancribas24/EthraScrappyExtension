@@ -35,6 +35,7 @@ export interface ScrapeProject {
   numberingMode?: NumberingMode;
   lastFingerprint?: string;
   lastWrittenNum?: number;
+  lastScrapedTitleNum?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -73,6 +74,7 @@ export interface AutomationState {
   lastUrl: string;
   lastTitle: string;
   lastError: string | null;
+  lastWarning?: string | null;
   startedAt: number | null;
 }
 

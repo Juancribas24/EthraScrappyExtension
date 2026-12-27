@@ -1,9 +1,11 @@
 import {
+  type ChapterSkipWarning,
   checkWritePermission,
   downloadChapterToSubfolder,
   formatChapterFilename,
   getNextChapterInfo,
   getProjectDirHandle,
+  getWritePermissionState,
   writeChapterToFolder,
 } from '../shared/fsStore';
 import {
@@ -54,12 +56,30 @@ const createLinkBtn = document.getElementById('create-link-project') as HTMLButt
 const createAndOpenBtn = document.getElementById('create-and-open-panel') as HTMLButtonElement;
 const folderStatusBar = document.getElementById('folder-status-bar') as HTMLDivElement;
 const folderStatusText = document.getElementById('folder-status-text') as HTMLSpanElement;
+const folderChapterMeta = document.getElementById('folder-chapter-meta') as HTMLSpanElement;
 const folderActionBtn = document.getElementById('folder-action-btn') as HTMLButtonElement;
+const skipWarningBox = document.getElementById('skip-warning-box') as HTMLDivElement;
+const skipWarningText = document.getElementById('skip-warning-text') as HTMLSpanElement;
+const skipWarningClose = document.getElementById('skip-warning-close') as HTMLButtonElement;
 
 const selectedTabIds = new Set<number>();
 let currentSuggestedMatch = '';
 let currentFolderNeedsPerm = false;
 let isUnlinkedNewPage = false;
+
+function showSkipWarning(message: string | null | undefined): void {
+  if (!message) {
+    skipWarningBox.classList.add('hidden');
+    skipWarningText.textContent = '';
+    return;
+  }
+  skipWarningText.textContent = message;
+  skipWarningBox.classList.remove('hidden');
+}
+
+skipWarningClose.addEventListener('click', () => {
+  showSkipWarning(null);
+});
 
 function showToast(message: string, isError = false): void {
   toastEl.textContent = message;
@@ -170,6 +190,9 @@ function renderAutomation(state: AutomationState): void {
     startAutoBtn.classList.add('hidden');
     stopAutoBtn.classList.remove('hidden');
     autoStatus.textContent = `Ejecutando: ${state.pagesScraped}/${state.maxPages} páginas (${state.lastTitle || '...'})`;
+    if (state.lastWarning) {
+      showSkipWarning(state.lastWarning);
+    }
   } else {
     startAutoBtn.classList.remove('hidden');
     stopAutoBtn.classList.add('hidden');
@@ -180,6 +203,27 @@ function renderAutomation(state: AutomationState): void {
     } else {
       autoStatus.textContent = 'Listo para automatizar la pestaña activa.';
     }
+    if (state.lastWarning) {
+      showSkipWarning(state.lastWarning);
+    }
+  }
+}
+
+function setFolderMeta(text: string, permTag?: string): void {
+  folderChapterMeta.innerHTML = '';
+  if (!text && !permTag) {
+    folderChapterMeta.classList.add('hidden');
+    return;
+  }
+  folderChapterMeta.classList.remove('hidden');
+  if (text) {
+    folderChapterMeta.appendChild(document.createTextNode(text));
+  }
+  if (permTag) {
+    const tag = document.createElement('span');
+    tag.className = 'perm-tag';
+    tag.textContent = text ? ` · ${permTag}` : permTag;
+    folderChapterMeta.appendChild(tag);
   }
 }
 
@@ -194,45 +238,74 @@ async function refreshFolderStatus(): Promise<void> {
   const projId = projectSelect.value;
   if (!projId || projId === 'auto') {
     folderStatusText.textContent = 'Modo Auto: usará la carpeta asignada de cada URL';
+    folderStatusText.removeAttribute('title');
+    setFolderMeta('');
     folderActionBtn.textContent = 'Panel ↗';
+    folderActionBtn.removeAttribute('title');
     return;
   }
 
-  const handle = await getProjectDirHandle(projId);
+  const [handle, projects] = await Promise.all([
+    getProjectDirHandle(projId),
+    getProjects(),
+  ]);
+  const proj = projects.find((p) => p.id === projId);
+
   if (!handle) {
-    const projects = await getProjects();
-    const proj = projects.find((p) => p.id === projId);
     if (proj?.folderSubpath) {
-      const nextFile = formatChapterFilename(proj.nextChapter ?? 1, proj.chapterPrefix ?? 'capitulo_');
-      folderStatusText.textContent = `⬇ ${proj.folderSubpath}/${nextFile}`;
+      const nextNum = proj.nextChapter ?? 1;
+      const lastNum = Math.max(0, nextNum - 1);
+      const nextFile = formatChapterFilename(nextNum, proj.chapterPrefix ?? 'capitulo_');
+      folderStatusText.textContent = `⬇ ${proj.folderSubpath}`;
+      folderStatusText.title = proj.folderSubpath;
+      setFolderMeta(`Último: ${lastNum} · Próx: ${nextFile}`);
       folderActionBtn.textContent = 'Asignar PC';
     } else {
       folderStatusText.textContent = 'Sin carpeta PC asignada';
+      folderStatusText.removeAttribute('title');
+      setFolderMeta('');
       folderActionBtn.textContent = 'Asignar en Panel';
     }
+    folderActionBtn.removeAttribute('title');
     return;
   }
 
-  const granted = await checkWritePermission(handle, false);
-  if (!granted) {
+  const permState = await getWritePermissionState(handle);
+  if (permState !== 'granted') {
     currentFolderNeedsPerm = true;
-    folderStatusText.textContent = `📁 ${handle.name} (requiere permiso)`;
+    const savedNext = Math.max(1, proj?.nextChapter ?? 1);
+    const savedLast = Math.max(0, savedNext - 1);
+    const savedPrefix = proj?.chapterPrefix ?? 'capitulo_';
+    folderStatusText.textContent = `📁 ${handle.name}`;
+    folderStatusText.title = handle.name;
+    setFolderMeta(
+      savedLast > 0
+        ? `Último: ${savedLast} · Próx: ${formatChapterFilename(savedNext, savedPrefix)}`
+        : '',
+      permState === 'denied' ? 'Permiso denegado' : 'Requiere permiso',
+    );
     folderActionBtn.textContent = 'Dar permiso';
+    folderActionBtn.title =
+      'El navegador suele pedir reconfirmar el acceso al abrir el popup (también se pide al scrapear).';
     return;
   }
 
-  const projects = await getProjects();
-  const proj = projects.find((p) => p.id === projId);
   const info = await getNextChapterInfo(handle, proj?.chapterPrefix ?? 'capitulo_');
-  if (proj && (proj.nextChapter !== info.nextNum || (info.maxNum > 0 && proj.chapterPrefix !== info.prefix))) {
+  if (
+    proj &&
+    (proj.nextChapter !== info.nextNum || (info.maxNum > 0 && proj.chapterPrefix !== info.prefix))
+  ) {
     await saveProject({
       ...proj,
       nextChapter: info.nextNum,
       chapterPrefix: info.maxNum > 0 ? info.prefix : proj.chapterPrefix,
     });
   }
-  folderStatusText.textContent = `📁 ${handle.name} · Último: ${info.maxNum} · Próx: ${formatChapterFilename(info.nextNum, info.prefix)}`;
+  folderStatusText.textContent = `📁 ${handle.name}`;
+  folderStatusText.title = handle.name;
+  setFolderMeta(`Último: ${info.maxNum} · Próx: ${formatChapterFilename(info.nextNum, info.prefix)}`);
   folderActionBtn.textContent = 'Cambiar';
+  folderActionBtn.removeAttribute('title');
 }
 
 async function tryWriteToAssignedFolder(
@@ -240,7 +313,7 @@ async function tryWriteToAssignedFolder(
   title: string,
   text: string,
   images?: ExtractedImage[],
-): Promise<string | null> {
+): Promise<{ summary: string; skipWarning: ChapterSkipWarning | null } | null> {
   const [handle, projects] = await Promise.all([
     getProjectDirHandle(projectId),
     getProjects(),
@@ -259,15 +332,22 @@ async function tryWriteToAssignedFolder(
         proj,
         images,
       );
-      return written.imagesSaved > 0
-        ? `${written.filename} + ${written.imagesSaved} img (${handle.name})`
-        : `${written.filename} (${handle.name})`;
+      return {
+        summary:
+          written.imagesSaved > 0
+            ? `${written.filename} + ${written.imagesSaved} img (${handle.name})`
+            : `${written.filename} (${handle.name})`,
+        skipWarning: written.skipWarning,
+      };
     }
   }
 
   if (proj?.folderSubpath) {
     const dl = await downloadChapterToSubfolder(proj, title, text, images);
-    return dl.imagesSaved > 0 ? `${dl.filename} + ${dl.imagesSaved} img` : dl.filename;
+    return {
+      summary: dl.imagesSaved > 0 ? `${dl.filename} + ${dl.imagesSaved} img` : dl.filename,
+      skipWarning: dl.skipWarning,
+    };
   }
   return null;
 }
@@ -291,8 +371,12 @@ folderActionBtn.addEventListener('click', async () => {
   if (currentFolderNeedsPerm && projId && projId !== 'auto') {
     const handle = await getProjectDirHandle(projId);
     if (handle) {
-      await checkWritePermission(handle, true);
+      const granted = await checkWritePermission(handle, true);
       await refreshFolderStatus();
+      showToast(
+        granted ? `Permiso confirmado en "${handle.name}".` : 'No se otorgó permiso de escritura.',
+        !granted,
+      );
       return;
     }
   }
@@ -338,7 +422,7 @@ scrapeCurrentBtn.addEventListener('click', async () => {
     };
 
     if (res.ok && res.result) {
-      const savedFile = res.projectId
+      const saved = res.projectId
         ? await tryWriteToAssignedFolder(
             res.projectId,
             res.result.title,
@@ -347,7 +431,8 @@ scrapeCurrentBtn.addEventListener('click', async () => {
           )
         : null;
       await refreshFolderStatus();
-      showToast(savedFile ? `Guardado: ${savedFile}` : `Guardado: ${res.title}`);
+      showSkipWarning(saved?.skipWarning?.message ?? null);
+      showToast(saved ? `Guardado: ${saved.summary}` : `Guardado: ${res.title}`);
     } else {
       showToast(res.error ?? 'Error al scrapear', true);
     }
@@ -371,6 +456,7 @@ scrapeSelectedBtn.addEventListener('click', async () => {
     };
     let okCount = 0;
     let fileCount = 0;
+    let lastSkipMessage: string | null = null;
     for (const r of res.results) {
       if (r.ok && r.result) {
         okCount++;
@@ -381,11 +467,15 @@ scrapeSelectedBtn.addEventListener('click', async () => {
             r.result.text,
             r.result.images,
           );
-          if (saved) fileCount++;
+          if (saved) {
+            fileCount++;
+            if (saved.skipWarning) lastSkipMessage = saved.skipWarning.message;
+          }
         }
       }
     }
     await refreshFolderStatus();
+    showSkipWarning(lastSkipMessage);
     showToast(
       fileCount > 0
         ? `Scrapeadas ${okCount}/${res.results.length} · ${fileCount} archivos guardados en carpeta.`

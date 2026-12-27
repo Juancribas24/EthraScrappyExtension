@@ -70,6 +70,18 @@ type PermissionHandle = FileSystemDirectoryHandle & {
   requestPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
 };
 
+export async function getWritePermissionState(
+  handle: FileSystemDirectoryHandle,
+): Promise<PermissionState> {
+  const h = handle as PermissionHandle;
+  if (!h.queryPermission) return 'granted';
+  try {
+    return await h.queryPermission({ mode: 'readwrite' });
+  } catch {
+    return 'prompt';
+  }
+}
+
 export async function checkWritePermission(
   handle: FileSystemDirectoryHandle,
   requestIfNeeded = false,
@@ -112,17 +124,18 @@ export function extractChapterNumberFromTitle(title: string): number | null {
     if (Number.isFinite(n) && n > 0) return n;
   }
 
-  // 2. Trailing parenthesized number: Title (478)
-  const parenMatch = /\((\d{1,5})\)\s*$/.exec(clean);
-  if (parenMatch) {
-    const n = Number(parenMatch[1]);
-    if (Number.isFinite(n) && n > 0) return n;
-  }
-
-  // 3. Explicit English/Spanish markers: Episode 478, Chapter 478, Cap 478, Capítulo 478
+  // 2. Explicit English/Spanish markers: Episode 478, Chapter 478, Cap 478, Capítulo 478
+  // Checked before trailing (N) so "Chapter 335: Title (2)" extracts 335, not part 2.
   const wordMatch = /(?:chapter|episode|cap(?:ítulo|itulo)?|ep\.?)\s*#?\s*(\d{1,5})\b/i.exec(clean);
   if (wordMatch) {
     const n = Number(wordMatch[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+
+  // 3. Trailing parenthesized number: Title (478)
+  const parenMatch = /\((\d{1,5})\)\s*$/.exec(clean);
+  if (parenMatch) {
+    const n = Number(parenMatch[1]);
     if (Number.isFinite(n) && n > 0) return n;
   }
 
@@ -214,6 +227,61 @@ export function resolveChapterNumber(params: {
   return { num: params.nextNumInFolder, fingerprint: fp };
 }
 
+export interface ChapterSkipWarning {
+  expected: number;
+  actual: number;
+  missingFrom: number;
+  missingTo: number;
+  message: string;
+}
+
+export function detectChapterSkip(params: {
+  title: string;
+  numberingMode?: NumberingMode;
+  maxNumInFolder: number;
+  lastScrapedTitleNum?: number;
+  isDuplicateFingerprint?: boolean;
+}): { titleNum: number | null; warning: ChapterSkipWarning | null } {
+  const titleNum = extractChapterNumberFromTitle(params.title);
+  if (params.isDuplicateFingerprint || titleNum === null) {
+    return { titleNum, warning: null };
+  }
+
+  let referenceNum: number | null = null;
+  if (params.numberingMode === 'sequence') {
+    if (params.lastScrapedTitleNum && params.lastScrapedTitleNum > 0) {
+      referenceNum = params.lastScrapedTitleNum;
+    }
+  } else {
+    if (params.maxNumInFolder > 0) {
+      referenceNum = params.maxNumInFolder;
+    } else if (params.lastScrapedTitleNum && params.lastScrapedTitleNum > 0) {
+      referenceNum = params.lastScrapedTitleNum;
+    }
+  }
+
+  if (referenceNum === null || titleNum <= referenceNum + 1) {
+    return { titleNum, warning: null };
+  }
+
+  const missingFrom = referenceNum + 1;
+  const missingTo = titleNum - 1;
+  const rangeText =
+    missingFrom === missingTo ? `cap ${missingFrom}` : `caps ${missingFrom}–${missingTo}`;
+  const message = `⚠ Posible salto: falta ${rangeText} (anterior: ${referenceNum}, actual: ${titleNum})`;
+
+  return {
+    titleNum,
+    warning: {
+      expected: missingFrom,
+      actual: titleNum,
+      missingFrom,
+      missingTo,
+      message,
+    },
+  };
+}
+
 export async function writeChapterToFolder(
   handle: FileSystemDirectoryHandle,
   title: string,
@@ -228,6 +296,7 @@ export async function writeChapterToFolder(
   fingerprint: string;
   prefix: ChapterPrefix;
   imagesSaved: number;
+  skipWarning: ChapterSkipWarning | null;
 }> {
   const [info, settings] = await Promise.all([
     getNextChapterInfo(handle, fallbackPrefix),
@@ -242,6 +311,16 @@ export async function writeChapterToFolder(
     lastFingerprint: project?.lastFingerprint,
     lastWrittenNum: project?.lastWrittenNum,
     forcedNumber,
+  });
+  const isDuplicateFingerprint = Boolean(
+    project?.lastFingerprint && project.lastFingerprint === fingerprint,
+  );
+  const { titleNum, warning: skipWarning } = detectChapterSkip({
+    title,
+    numberingMode: project?.numberingMode,
+    maxNumInFolder: info.maxNum,
+    lastScrapedTitleNum: project?.lastScrapedTitleNum,
+    isDuplicateFingerprint,
   });
   const prefix = info.maxNum > 0 ? info.prefix : fallbackPrefix;
   const filename = formatChapterFilename(num, prefix);
@@ -279,10 +358,18 @@ export async function writeChapterToFolder(
       chapterPrefix: prefix,
       lastFingerprint: fingerprint,
       lastWrittenNum: num,
+      lastScrapedTitleNum: titleNum ?? project.lastScrapedTitleNum,
       updatedAt: Date.now(),
     });
   }
-  return { filename, number: num, fingerprint, prefix, imagesSaved: processed.savedImages.length };
+  return {
+    filename,
+    number: num,
+    fingerprint,
+    prefix,
+    imagesSaved: processed.savedImages.length,
+    skipWarning,
+  };
 }
 
 export function sanitizeSubfolder(name: string): string {
@@ -299,7 +386,12 @@ export async function downloadChapterToSubfolder(
   title: string,
   text: string,
   images?: ExtractedImage[],
-): Promise<{ filename: string; number: number; imagesSaved: number }> {
+): Promise<{
+  filename: string;
+  number: number;
+  imagesSaved: number;
+  skipWarning: ChapterSkipWarning | null;
+}> {
   const settings = await getAppSettings();
   const baseNext = Math.max(1, project.nextChapter ?? 1);
   const { num, fingerprint } = resolveChapterNumber({
@@ -310,6 +402,16 @@ export async function downloadChapterToSubfolder(
     numberingMode: project.numberingMode,
     lastFingerprint: project.lastFingerprint,
     lastWrittenNum: project.lastWrittenNum,
+  });
+  const isDuplicateFingerprint = Boolean(
+    project.lastFingerprint && project.lastFingerprint === fingerprint,
+  );
+  const { titleNum, warning: skipWarning } = detectChapterSkip({
+    title,
+    numberingMode: project.numberingMode,
+    maxNumInFolder: Math.max(0, baseNext - 1),
+    lastScrapedTitleNum: project.lastScrapedTitleNum,
+    isDuplicateFingerprint,
   });
   const prefix: ChapterPrefix = project.chapterPrefix ?? 'capitulo_';
   const sub = sanitizeSubfolder(project.folderSubpath || project.name || 'novela');
@@ -353,8 +455,9 @@ export async function downloadChapterToSubfolder(
     nextChapter: Math.max(baseNext, num + 1),
     lastFingerprint: fingerprint,
     lastWrittenNum: num,
+    lastScrapedTitleNum: titleNum ?? project.lastScrapedTitleNum,
     updatedAt: Date.now(),
   });
 
-  return { filename: chapterFile, number: num, imagesSaved: processed.savedImages.length };
+  return { filename: chapterFile, number: num, imagesSaved: processed.savedImages.length, skipWarning };
 }

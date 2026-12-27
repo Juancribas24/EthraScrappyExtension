@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { processChapterImages } from '../shared/imageStore';
 import {
   checkWritePermission,
+  detectChapterSkip,
   downloadChapterToSubfolder,
   extractChapterNumberFromTitle,
   formatChapterFilename,
@@ -194,10 +195,13 @@ async function runAutomation(
     lastUrl: '',
     lastTitle: '',
     lastError: null,
+    lastWarning: null,
     startedAt: Date.now(),
   });
 
   let pagesScraped = 0;
+  let lastWarning: string | null = null;
+  let lastZipTitleNum: number | undefined;
   const zipBatch: Array<{ filename: string; content: string }> = [];
   const zipImages: Array<{ filename: string; bytes: Uint8Array }> = [];
   let zipProjectId: string | null = null;
@@ -263,7 +267,17 @@ async function runAutomation(
 
         if (settings.autoZipOnFinish) {
           const baseNum = Math.max(1, proj?.nextChapter ?? 1);
+          const effectiveMax = baseNum - 1 + zipBatch.length;
           const titleNum = extractChapterNumberFromTitle(result.title);
+          const skipCheck = detectChapterSkip({
+            title: result.title,
+            numberingMode: proj?.numberingMode,
+            maxNumInFolder: effectiveMax,
+            lastScrapedTitleNum: lastZipTitleNum ?? proj?.lastScrapedTitleNum,
+          });
+          if (skipCheck.titleNum !== null) lastZipTitleNum = skipCheck.titleNum;
+          if (skipCheck.warning) lastWarning = skipCheck.warning.message;
+
           const canUseTitle =
             proj?.numberingMode !== 'sequence' &&
             titleNum !== null &&
@@ -289,7 +303,7 @@ async function runAutomation(
         } else if (canUseHandle && handle) {
           let wroteDirect = false;
           try {
-            await writeChapterToFolder(
+            const written = await writeChapterToFolder(
               handle,
               result.title,
               result.text,
@@ -298,9 +312,10 @@ async function runAutomation(
               proj,
               result.images,
             );
+            if (written.skipWarning) lastWarning = written.skipWarning.message;
             wroteDirect = true;
           } catch {
-            const msgRes = await chrome.runtime
+            const msgRes = (await chrome.runtime
               .sendMessage({
                 type: 'WRITE_TO_FOLDER',
                 projectId: resolvedProjectId,
@@ -308,14 +323,17 @@ async function runAutomation(
                 text: result.text,
                 images: result.images,
               } satisfies RuntimeMessage)
-              .catch(() => ({ ok: false }));
+              .catch(() => ({ ok: false }))) as { ok?: boolean; skipWarning?: string | null };
             wroteDirect = Boolean(msgRes?.ok);
+            if (msgRes?.skipWarning) lastWarning = msgRes.skipWarning;
           }
           if (!wroteDirect && proj?.folderSubpath) {
-            await downloadChapterToSubfolder(proj, result.title, result.text, result.images);
+            const dl = await downloadChapterToSubfolder(proj, result.title, result.text, result.images);
+            if (dl.skipWarning) lastWarning = dl.skipWarning.message;
           }
         } else if (proj?.folderSubpath) {
-          await downloadChapterToSubfolder(proj, result.title, result.text, result.images);
+          const dl = await downloadChapterToSubfolder(proj, result.title, result.text, result.images);
+          if (dl.skipWarning) lastWarning = dl.skipWarning.message;
         }
 
         pagesScraped++;
@@ -329,6 +347,7 @@ async function runAutomation(
           lastUrl: result.url,
           lastTitle: result.title,
           lastError: null,
+          lastWarning,
           startedAt: Date.now(),
         });
       } else {
@@ -394,6 +413,7 @@ async function runAutomation(
       await saveProject({
         ...proj,
         nextChapter: startNum + zipBatch.length,
+        lastScrapedTitleNum: lastZipTitleNum ?? proj.lastScrapedTitleNum,
         updatedAt: Date.now(),
       });
     }

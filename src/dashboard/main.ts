@@ -945,7 +945,9 @@ async function pollAutomation(): Promise<void> {
   const text = document.getElementById('auto-banner-text')!;
   if (state.running) {
     banner.classList.remove('hidden');
-    text.textContent = `${state.pagesScraped}/${state.maxPages} · ${state.lastTitle || '...'}`;
+    text.textContent = state.lastWarning
+      ? `${state.pagesScraped}/${state.maxPages} · ${state.lastTitle || '...'} · ${state.lastWarning}`
+      : `${state.pagesScraped}/${state.maxPages} · ${state.lastTitle || '...'}`;
   } else {
     banner.classList.add('hidden');
   }
@@ -1050,7 +1052,7 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
         return;
       }
       const proj = allProjects.find((p) => p.id === msg.projectId);
-      await writeChapterToFolder(
+      const written = await writeChapterToFolder(
         handle,
         msg.title,
         msg.text,
@@ -1060,7 +1062,10 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
         msg.images,
       );
       await loadProjectsView();
-      sendResponse({ ok: true });
+      if (written.skipWarning) {
+        toast(written.skipWarning.message, true);
+      }
+      sendResponse({ ok: true, skipWarning: written.skipWarning?.message ?? null });
     })();
     return true;
   }

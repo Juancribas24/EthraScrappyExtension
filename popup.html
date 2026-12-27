@@ -33,8 +33,16 @@
       </section>
 
       <div id="folder-status-bar" class="folder-bar">
-        <span id="folder-status-text" class="muted-inline">Sin carpeta asignada</span>
+        <div class="folder-info">
+          <span id="folder-status-text" class="folder-name">Sin carpeta asignada</span>
+          <span id="folder-chapter-meta" class="folder-meta hidden"></span>
+        </div>
         <button id="folder-action-btn" class="btn-mini">Panel ↗</button>
+      </div>
+
+      <div id="skip-warning-box" class="skip-warning hidden" role="alert">
+        <span id="skip-warning-text"></span>
+        <button id="skip-warning-close" class="btn-mini-ghost" title="Cerrar aviso">×</button>
       </div>
 
       <div id="brave-flag-box" class="new-page-box hidden">
