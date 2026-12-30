@@ -61,6 +61,16 @@ function parseDimAttr(el: Element, ...attrs: string[]): number | undefined {
   return undefined;
 }
 
+function parseStylePx(el: Element, prop: 'width' | 'height'): number | undefined {
+  const style = el.getAttribute('style');
+  if (!style) return undefined;
+  const re = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([\\d.]+)px`, 'i');
+  const match = style.match(re);
+  if (!match) return undefined;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
 function extractImageInfo(imgEl: HTMLImageElement, index: number): ExtractedImage | null {
   const dummySrc = imgEl.getAttribute('data-dummy-src')?.trim() || '';
   const rawSrc = imgEl.getAttribute('src')?.trim() || '';
@@ -86,6 +96,12 @@ function extractImageInfo(imgEl: HTMLImageElement, index: number): ExtractedImag
     return null;
   }
 
+  const fixedWidth = parseDimAttr(imgEl, 'data-fixed-width') ?? parseStylePx(imgEl, 'width');
+  const fixedHeight = parseDimAttr(imgEl, 'data-fixed-height') ?? parseStylePx(imgEl, 'height');
+  if (fixedWidth !== undefined && fixedHeight !== undefined && fixedWidth < 32 && fixedHeight < 32) {
+    return null;
+  }
+
   const width = parseDimAttr(imgEl, 'data-width', 'width');
   const height = parseDimAttr(imgEl, 'data-height', 'height');
   if (width !== undefined && height !== undefined && width < 32 && height < 32) {
@@ -107,10 +123,41 @@ function extractImageInfo(imgEl: HTMLImageElement, index: number): ExtractedImag
   };
 }
 
+const HEADER_TITLE_SELECTOR = 'h1.truncate.text-lg.font-bold.text-foreground';
+
+function extractHeaderTitle(titleSelector: string): string {
+  const candidates = [HEADER_TITLE_SELECTOR, ...titleSelector.split(',')]
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const sel of candidates) {
+    const el = querySelectorDeep(document, sel);
+    const text = normalizeWhitespace(el?.textContent ?? '');
+    if (text) return text;
+  }
+
+  return normalizeWhitespace(document.title ?? '') || 'Sin título';
+}
+
+function isSameAsTitle(line: string, title: string): boolean {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const cleanLine = norm(line);
+  const cleanTitle = norm(title);
+  if (!cleanLine || !cleanTitle) return false;
+  if (cleanLine === cleanTitle) return true;
+
+  const parts = cleanTitle.split(/\s*[·|]\s*/).map(norm).filter(Boolean);
+  if (parts.length > 1) {
+    const chapterPart = parts[parts.length - 1];
+    if (chapterPart && cleanLine === chapterPart) return true;
+  }
+
+  return false;
+}
+
 function extractFromDocument(profile: SiteProfile, includeHtml = false): ExtractResult {
   try {
-    const titleEl = profile.titleSelector ? queryFirst(profile.titleSelector) : null;
-    const title = normalizeWhitespace(titleEl?.textContent ?? document.title ?? 'Sin título');
+    const title = extractHeaderTitle(profile.titleSelector);
 
     const contentEl = profile.contentSelector ? queryFirst(profile.contentSelector) : document.body;
     if (!contentEl) {
@@ -151,62 +198,94 @@ function extractFromDocument(profile: SiteProfile, includeHtml = false): Extract
         registerImage(img as HTMLImageElement);
       });
     } else if (profile.extractMode === 'paragraphs') {
-      const BLOCK_SELECTOR = 'p, h1, h2, h3, h4, h5, h6, li, blockquote';
-      const nodes = Array.from(clone.querySelectorAll(`${BLOCK_SELECTOR}, img`));
+      const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+      const BLOCK_TAGS = new Set([
+        'P',
+        'H1',
+        'H2',
+        'H3',
+        'H4',
+        'H5',
+        'H6',
+        'LI',
+        'BLOCKQUOTE',
+        'DIV',
+        'SECTION',
+        'ARTICLE',
+        'HEADER',
+        'FOOTER',
+        'MAIN',
+        'ASIDE',
+        'PRE',
+        'TR',
+        'TABLE',
+        'UL',
+        'OL',
+      ]);
       const lines: string[] = [];
 
-      for (const node of nodes) {
-        if (node.tagName === 'IMG') {
-          if (node.parentElement?.closest(BLOCK_SELECTOR)) continue;
-          const token = registerImage(node as HTMLImageElement);
-          if (token) lines.push(token);
-          continue;
-        }
-
-        if (node.querySelector('img') === null) {
-          const line = normalizeWhitespace(node.textContent ?? '');
-          if (line.length > 0) lines.push(line);
-          continue;
-        }
-
-        const parts: string[] = [];
+      const extractBlocks = (container: Node) => {
+        const inlineParts: string[] = [];
         let textBuf = '';
+
         const flushText = () => {
           const clean = normalizeWhitespace(textBuf);
-          if (clean) parts.push(clean);
+          if (clean) inlineParts.push(clean);
           textBuf = '';
         };
-        const walk = (cur: Node) => {
+
+        const flushBlock = () => {
+          flushText();
+          if (inlineParts.length > 0) {
+            lines.push(inlineParts.join('\n\n'));
+            inlineParts.length = 0;
+          }
+        };
+
+        const walkNode = (cur: Node) => {
           if (cur.nodeType === Node.TEXT_NODE) {
             textBuf += cur.textContent ?? '';
             return;
           }
-          if (cur.nodeType === Node.ELEMENT_NODE) {
-            const el = cur as Element;
-            if (el.tagName === 'IMG') {
-              flushText();
-              const token = registerImage(el as HTMLImageElement);
-              if (token) parts.push(token);
-              return;
-            }
-            if (el.tagName === 'BR') {
-              textBuf += '\n';
-              return;
-            }
-            for (const child of Array.from(el.childNodes)) {
-              walk(child);
-            }
+          if (cur.nodeType !== Node.ELEMENT_NODE) return;
+
+          const el = cur as Element;
+          const tag = el.tagName.toUpperCase();
+          if (SKIP_TAGS.has(tag)) return;
+
+          if (tag === 'IMG') {
+            flushText();
+            const token = registerImage(el as HTMLImageElement);
+            if (token) inlineParts.push(token);
+            return;
+          }
+
+          if (tag === 'BR') {
+            textBuf += '\n';
+            return;
+          }
+
+          if (BLOCK_TAGS.has(tag)) {
+            flushBlock();
+            extractBlocks(el);
+            return;
+          }
+
+          for (const child of Array.from(el.childNodes)) {
+            walkNode(child);
           }
         };
-        walk(node);
-        flushText();
-        if (parts.length > 0) {
-          lines.push(parts.join('\n\n'));
+
+        for (const child of Array.from(container.childNodes)) {
+          walkNode(child);
         }
-      }
+        flushBlock();
+      };
+
+      extractBlocks(clone);
 
       if (lines.length > 0) {
-        if (title && lines[0] === title) {
+        if (title && isSameAsTitle(lines[0], title)) {
           lines.shift();
         }
         text = lines.join('\n\n');
@@ -235,7 +314,7 @@ function extractFromDocument(profile: SiteProfile, includeHtml = false): Extract
 
     if (profile.extractMode !== 'html' && title) {
       const split = text.split('\n');
-      if (split[0]?.trim() === title) {
+      if (split[0] && isSameAsTitle(split[0], title)) {
         text = split.slice(1).join('\n').trim();
       }
     }

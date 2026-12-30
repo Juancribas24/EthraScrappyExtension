@@ -62,7 +62,20 @@ export const KAKAO_PROFILE: SiteProfile = {
   createdAt: 0,
 };
 
-export const BUILTIN_PROFILES: SiteProfile[] = [DEFAULT_PROFILE, KAKAO_PROFILE];
+export const BOOKKOR_PROFILE: SiteProfile = {
+  id: 'builtin-bookkor',
+  name: 'Bookkor (Novelas)',
+  urlPattern: 'bookkor.com',
+  titleSelector: 'h1.truncate.text-lg.font-bold.text-foreground, h1, .chapter-title, .entry-title, title',
+  contentSelector: 'article.novel-reader',
+  excludeSelectors: ['script', 'style', 'noscript'],
+  nextSelector: '',
+  extractMode: 'paragraphs',
+  delayMs: 1500,
+  createdAt: 0,
+};
+
+export const BUILTIN_PROFILES: SiteProfile[] = [DEFAULT_PROFILE, KAKAO_PROFILE, BOOKKOR_PROFILE];
 
 export const DEFAULT_PROJECT: ScrapeProject = {
   id: 'default-project',
@@ -166,11 +179,28 @@ export async function deleteProject(id: string): Promise<ScrapeProject[]> {
   return final;
 }
 
+function safeDecodeUri(input: string): string {
+  try {
+    return decodeURIComponent(input);
+  } catch {
+    return input;
+  }
+}
+
+function normalizeBookkorHost(input: string): string {
+  return input.replace(/(^|\/\/)(?:[a-z0-9-]+\.)+bookkor\.com(?=\/|$|\?|#)/i, '$1bookkor.com');
+}
+
 export function suggestUrlMatch(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
-    const segments = u.pathname.split('/').filter(Boolean).slice(0, 2);
-    return segments.length > 0 ? `${u.hostname}/${segments.join('/')}` : u.hostname;
+    const segments = u.pathname.split('/').filter(Boolean);
+    const host = u.hostname.toLowerCase();
+    const isBookkor = host === 'bookkor.com' || host.endsWith('.bookkor.com');
+    const chosen = isBookkor ? segments.slice(0, 1) : segments.slice(0, 2);
+    const baseHost = isBookkor ? 'bookkor.com' : u.hostname;
+    const decoded = chosen.map(safeDecodeUri);
+    return decoded.length > 0 ? `${baseHost}/${decoded.join('/')}` : baseHost;
   } catch {
     return '';
   }
@@ -178,10 +208,11 @@ export function suggestUrlMatch(rawUrl: string): string {
 
 export async function matchProjectForUrl(url: string): Promise<ScrapeProject | null> {
   const projects = await getProjects();
-  const lower = url.toLowerCase();
+  const lower = normalizeBookkorHost(safeDecodeUri(url)).toLowerCase();
   const matches = projects.filter((p) => {
-    const pattern = p.urlMatch?.trim().toLowerCase();
-    if (!pattern) return false;
+    const rawPattern = p.urlMatch?.trim();
+    if (!rawPattern) return false;
+    const pattern = normalizeBookkorHost(safeDecodeUri(rawPattern)).toLowerCase();
     const idx = lower.indexOf(pattern);
     if (idx === -1) return false;
     const nextChar = lower[idx + pattern.length];
