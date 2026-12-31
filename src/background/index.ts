@@ -288,6 +288,7 @@ async function runAutomation(
           const processed = await processChapterImages({
             projectId: resolvedProjectId,
             chapterBase: `${prefix}${capNum}`,
+            folderName: proj?.folderSubpath || proj?.name,
             text: result.text,
             images: result.images,
             saveImages: settings.saveImages,

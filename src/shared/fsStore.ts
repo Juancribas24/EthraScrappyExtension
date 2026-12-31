@@ -329,6 +329,7 @@ export async function writeChapterToFolder(
   const processed = await processChapterImages({
     projectId: project?.id,
     chapterBase,
+    folderName: handle.name || project?.folderSubpath || project?.name,
     text,
     images,
     saveImages: settings.saveImages,
@@ -421,6 +422,7 @@ export async function downloadChapterToSubfolder(
   const processed = await processChapterImages({
     projectId: project.id,
     chapterBase,
+    folderName: sub,
     text,
     images,
     saveImages: settings.saveImages,

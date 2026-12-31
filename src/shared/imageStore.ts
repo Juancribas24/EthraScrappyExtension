@@ -71,7 +71,7 @@ export function bytesToDataUrl(bytes: Uint8Array, mimeType = 'image/jpeg'): stri
   return `data:${mimeType};base64,${btoa(binary)}`;
 }
 
-function resolveImageExtension(mimeType: string, filenameHint?: string, url?: string): string {
+export function resolveImageExtension(mimeType: string, filenameHint?: string, url?: string): string {
   const validExts = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp', 'svg']);
   if (filenameHint) {
     const m = /\.([a-z0-9]{2,5})$/i.exec(filenameHint.trim());
@@ -117,7 +117,7 @@ function sanitizeImageBaseName(name: string): string {
     .slice(0, 40);
 }
 
-function buildImageFilename(
+export function buildImageFilename(
   chapterBase: string,
   index: number,
   ext: string,
@@ -159,6 +159,7 @@ export function renderImagePlaceholdersWithUrls(text: string, images?: Extracted
 export async function processChapterImages(params: {
   projectId?: string;
   chapterBase: string;
+  folderName?: string;
   text: string;
   images?: ExtractedImage[];
   saveImages: boolean;
@@ -169,6 +170,7 @@ export async function processChapterImages(params: {
   const {
     projectId,
     chapterBase,
+    folderName,
     images,
     saveImages,
     skipDuplicates,
@@ -247,7 +249,14 @@ export async function processChapterImages(params: {
       );
 
       savedImages.push({ filename, bytes, mimeType });
-      const mdRef = `![${sanitizeMarkdownAlt(img.alt)}](images/${filename})`;
+      const cleanFolder = (folderName ?? '')
+        .trim()
+        .replace(/^\/+|\/+$/g, '')
+        .replace(/\s+/g, '_');
+      const imageUrl = cleanFolder
+        ? `https://img.ethranovels.com/${cleanFolder}/${filename}`
+        : `images/${filename}`;
+      const mdRef = `![${sanitizeMarkdownAlt(img.alt)}](${imageUrl})`;
       outText = outText.split(token).join(mdRef);
     } catch {
       outText = outText.split(token).join('');

@@ -7,118 +7,152 @@
     <link rel="stylesheet" href="/src/popup/style.css" />
   </head>
   <body>
-    <div class="app">
-      <header class="header">
-        <div class="brand">
-          <div class="logo"><img src="/icons/icon48.png" alt="EthraScrappy" /></div>
-          <div>
-            <h1>EthraScrappy</h1>
-            <p class="subtitle">Extractor &amp; Automatización</p>
+    <div class="shell">
+      <div class="app">
+        <header class="header">
+          <div class="brand">
+            <div class="logo"><img src="/icons/icon48.png" alt="EthraScrappy" /></div>
+            <div>
+              <h1>EthraScrappy</h1>
+              <p class="subtitle">Extractor &amp; Automatización</p>
+            </div>
           </div>
-        </div>
-        <button id="open-dashboard" class="btn-ghost" title="Abrir Panel Completo">
-          Panel ↗
-        </button>
-      </header>
-
-      <section class="controls-grid">
-        <label class="field">
-          <span>Carpeta</span>
-          <select id="project-select"></select>
-        </label>
-        <label class="field">
-          <span>Perfil / Reglas</span>
-          <select id="profile-select"></select>
-        </label>
-      </section>
-
-      <div id="folder-status-bar" class="folder-bar">
-        <div class="folder-info">
-          <span id="folder-status-text" class="folder-name">Sin carpeta asignada</span>
-          <span id="folder-chapter-meta" class="folder-meta hidden"></span>
-        </div>
-        <button id="folder-action-btn" class="btn-mini">Panel ↗</button>
-      </div>
-
-      <div id="skip-warning-box" class="skip-warning hidden" role="alert">
-        <span id="skip-warning-text"></span>
-        <button id="skip-warning-close" class="btn-mini-ghost" title="Cerrar aviso">×</button>
-      </div>
-
-      <div id="brave-flag-box" class="new-page-box hidden">
-        <div class="picked-header">
-          <span>¿Usas Brave? Activa guardado directo en carpetas</span>
-          <button id="copy-brave-flag" class="btn-mini">Copiar flag</button>
-        </div>
-        <p class="status-text">
-          Abre <code>brave://flags/#file-system-access-api</code>, ponlo en <b>Enabled</b> y reinicia Brave. (Chrome y Opera GX ya lo traen activo.)
-        </p>
-      </div>
-
-      <div id="new-page-box" class="new-page-box hidden">
-        <div class="picked-header">
-          <span>Novela sin carpeta vinculada</span>
-          <code id="new-page-match"></code>
-        </div>
-        <div class="actions-row">
-          <button id="create-and-open-panel" class="btn-primary btn-compact" title="Elige una carpeta que ya tengas en tu PC (ej. en Raws\) y detecta el último capítulo">
-            Elegir carpeta existente ↗
+          <button id="open-dashboard" class="btn-ghost" title="Abrir Panel Completo">
+            Panel ↗
           </button>
-        </div>
-        <div class="actions-row">
-          <input id="new-page-name" type="text" placeholder="O escribe nombre para carpeta nueva..." />
-          <button id="create-link-project" class="btn-secondary btn-compact" title="Crea una carpeta nueva empezando en capitulo_1.md">
-            Crear (Cap 1)
-          </button>
-        </div>
-      </div>
+        </header>
 
-      <section class="actions-row">
-        <button id="scrape-current" class="btn-primary">Scrapear Pestaña Actual</button>
-        <button id="start-picker" class="btn-secondary" title="Haz clic en cualquier div de la página para obtener su selector CSS">
-          Elegir div
-        </button>
-      </section>
-
-      <div id="picked-box" class="picked-box hidden">
-        <div class="picked-header">
-          <span>Último selector capturado</span>
-          <div class="actions-row">
-            <button id="copy-picked" class="btn-mini">Copiar</button>
-            <button id="clear-picked" class="btn-mini" title="Ocultar">×</button>
-          </div>
-        </div>
-        <code id="picked-selector"></code>
-      </div>
-
-      <section class="tabs-section">
-        <div class="section-header">
-          <span>Pestañas abiertas (<span id="tabs-count">0</span>)</span>
-          <button id="scrape-selected" class="btn-mini" disabled>Scrapear (0)</button>
-        </div>
-        <div id="tabs-list" class="tabs-list"></div>
-      </section>
-
-      <section class="auto-section">
-        <div class="section-header">
-          <span>Automatización (Siguiente pág.)</span>
-          <label class="inline-field">
-            Máx:
-            <input id="max-pages" type="number" min="1" max="500" value="10" />
+        <section class="controls-grid">
+          <label class="field">
+            <span>Carpeta</span>
+            <select id="project-select"></select>
           </label>
-        </div>
-        <label class="inline-field">
-          <input id="popup-auto-zip" type="checkbox" />
-          <span>1 ZIP al terminar (evita preguntar por cada capítulo)</span>
-        </label>
-        <div class="actions-row">
-          <button id="start-auto" class="btn-accent">Iniciar Auto-Paginación</button>
-          <button id="stop-auto" class="btn-danger hidden">Detener</button>
-        </div>
-        <p id="auto-status" class="status-text"></p>
-      </section>
+          <label class="field">
+            <span>Perfil / Reglas</span>
+            <select id="profile-select"></select>
+          </label>
+        </section>
 
-      <footer id="toast" class="toast hidden"></footer>
+        <div id="folder-status-bar" class="folder-bar">
+          <div class="folder-info">
+            <span id="folder-status-text" class="folder-name">Sin carpeta asignada</span>
+            <span id="folder-chapter-meta" class="folder-meta hidden"></span>
+          </div>
+          <button id="folder-action-btn" class="btn-mini">Panel ↗</button>
+        </div>
+
+        <div id="skip-warning-box" class="skip-warning hidden" role="alert">
+          <span id="skip-warning-text"></span>
+          <button id="skip-warning-close" class="btn-mini-ghost" title="Cerrar aviso">×</button>
+        </div>
+
+        <div id="brave-flag-box" class="new-page-box hidden">
+          <div class="picked-header">
+            <span>¿Usas Brave? Activa guardado directo en carpetas</span>
+            <button id="copy-brave-flag" class="btn-mini">Copiar flag</button>
+          </div>
+          <p class="status-text">
+            Abre <code>brave://flags/#file-system-access-api</code>, ponlo en <b>Enabled</b> y reinicia Brave. (Chrome y Opera GX ya lo traen activo.)
+          </p>
+        </div>
+
+        <div id="new-page-box" class="new-page-box hidden">
+          <div class="picked-header">
+            <span>Novela sin carpeta vinculada</span>
+            <code id="new-page-match"></code>
+          </div>
+          <div class="actions-row">
+            <button id="create-and-open-panel" class="btn-primary btn-compact" title="Elige una carpeta que ya tengas en tu PC (ej. en Raws\) y detecta el último capítulo">
+              Elegir carpeta existente ↗
+            </button>
+          </div>
+          <div class="actions-row">
+            <input id="new-page-name" type="text" placeholder="O escribe nombre para carpeta nueva..." />
+            <button id="create-link-project" class="btn-secondary btn-compact" title="Crea una carpeta nueva empezando en capitulo_1.md">
+              Crear (Cap 1)
+            </button>
+          </div>
+        </div>
+
+        <section class="actions-row">
+          <button id="scrape-current" class="btn-primary">Scrapear Pestaña Actual</button>
+          <button id="start-picker" class="btn-secondary" title="Haz clic en cualquier div de la página para obtener su selector CSS">
+            Elegir div
+          </button>
+        </section>
+
+        <div id="picked-box" class="picked-box hidden">
+          <div class="picked-header">
+            <span>Último selector capturado</span>
+            <div class="actions-row">
+              <button id="copy-picked" class="btn-mini">Copiar</button>
+              <button id="clear-picked" class="btn-mini" title="Ocultar">×</button>
+            </div>
+          </div>
+          <code id="picked-selector"></code>
+        </div>
+
+        <section class="tabs-section">
+          <div class="section-header">
+            <span>Pestañas abiertas (<span id="tabs-count">0</span>)</span>
+            <button id="scrape-selected" class="btn-mini" disabled>Scrapear (0)</button>
+          </div>
+          <div id="tabs-list" class="tabs-list"></div>
+        </section>
+
+        <section class="auto-section">
+          <div class="section-header">
+            <span>Automatización (Siguiente pág.)</span>
+            <label class="inline-field">
+              Máx:
+              <input id="max-pages" type="number" min="1" max="500" value="10" />
+            </label>
+          </div>
+          <label class="inline-field">
+            <input id="popup-auto-zip" type="checkbox" />
+            <span>1 ZIP al terminar (evita preguntar por cada capítulo)</span>
+          </label>
+          <div class="actions-row">
+            <button id="start-auto" class="btn-accent">Iniciar Auto-Paginación</button>
+            <button id="stop-auto" class="btn-danger hidden">Detener</button>
+          </div>
+          <p id="auto-status" class="status-text"></p>
+        </section>
+
+        <footer id="toast" class="toast hidden"></footer>
+      </div>
+
+      <aside class="r2-panel">
+        <div class="r2-header">
+          <div>
+            <h2>Imágenes (<span id="r2-images-count">0</span>)</h2>
+            <p id="r2-folder-label" class="r2-sub">Sin carpeta</p>
+          </div>
+          <button id="r2-refresh-btn" class="btn-mini" title="Volver a detectar imágenes en la pestaña actual">
+            ↻ Detectar
+          </button>
+        </div>
+
+        <div class="r2-options">
+          <label class="r2-check" title="Convierte PNG/JPG a WebP manteniendo fondo transparente">
+            <input id="r2-convert-webp" type="checkbox" checked />
+            <span>Convertir a .webp</span>
+          </label>
+          <span id="r2-config-badge" class="r2-badge warn">Sin configurar</span>
+        </div>
+
+        <div id="r2-empty" class="r2-empty">
+          No hay imágenes detectadas en este capítulo.
+        </div>
+
+        <div id="r2-images-list" class="r2-list"></div>
+
+        <div class="r2-footer">
+          <button id="r2-open-settings" class="btn-mini" style="width: 100%;">
+            ⚙ Configurar API Cloudflare R2
+          </button>
+        </div>
+      </aside>
     </div>
     <script type="module" src="/src/popup/main.ts"></script>
   </body>

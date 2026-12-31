@@ -24,6 +24,16 @@ export interface AppSettings {
   skipDuplicateImages: boolean;
 }
 
+export interface R2Config {
+  accountId: string;
+  bucketName: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  publicBaseUrl: string;
+  convertToWebp: boolean;
+  webpQuality: number;
+}
+
 export interface ScrapeProject {
   id: string;
   name: string;

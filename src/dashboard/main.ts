@@ -4,6 +4,7 @@ import {
   processChapterImages,
   renderImagePlaceholdersWithUrls,
 } from '../shared/imageStore';
+import { getR2Config, isR2Configured, saveR2Config } from '../shared/r2Client';
 import {
   checkWritePermission,
   detectFolderChapters,
@@ -610,12 +611,15 @@ document.getElementById('export-zip')!.addEventListener('click', async () => {
   const settings = await getAppSettings();
   const session = createImageDedupeSession();
   const zip = new JSZip();
+  const proj = allProjects.find((p) => p.id === currentProjectId);
+  const folderName = proj?.folderSubpath || proj?.name;
   for (let idx = 0; idx < projectItems.length; idx++) {
     const item = projectItems[idx];
     const num = String(idx + 1).padStart(4, '0');
     const filename = `${num} - ${sanitizeFilename(item.title)}.md`;
     const processed = await processChapterImages({
       chapterBase: num,
+      folderName,
       text: item.text,
       images: item.images,
       saveImages: settings.saveImages,
@@ -629,7 +633,6 @@ document.getElementById('export-zip')!.addEventListener('click', async () => {
     zip.file(filename, `${item.title}\n\n${processed.text}\n`);
   }
   const blob = await zip.generateAsync({ type: 'blob' });
-  const proj = allProjects.find((p) => p.id === currentProjectId);
   downloadBlob(blob, `${sanitizeFilename(proj?.name ?? 'proyecto')}.zip`);
   toast('ZIP generado con todos los archivos.');
 });
@@ -657,6 +660,7 @@ document.getElementById('export-folder')!.addEventListener('click', async () => 
       const filename = `${num} - ${sanitizeFilename(item.title)}.md`;
       const processed = await processChapterImages({
         chapterBase: num,
+        folderName: subDirName,
         text: item.text,
         images: item.images,
         saveImages: settings.saveImages,
@@ -1072,4 +1076,44 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
   return false;
 });
 
+const r2AccountIdEl = document.getElementById('r2-account-id') as HTMLInputElement;
+const r2BucketNameEl = document.getElementById('r2-bucket-name') as HTMLInputElement;
+const r2PublicUrlEl = document.getElementById('r2-public-url') as HTMLInputElement;
+const r2AccessKeyEl = document.getElementById('r2-access-key') as HTMLInputElement;
+const r2SecretKeyEl = document.getElementById('r2-secret-key') as HTMLInputElement;
+const r2DashWebpEl = document.getElementById('r2-dash-webp') as HTMLInputElement;
+const r2DashQualityEl = document.getElementById('r2-dash-quality') as HTMLInputElement;
+const r2SaveBtn = document.getElementById('r2-save-btn') as HTMLButtonElement;
+const r2DashStatusEl = document.getElementById('r2-dash-status') as HTMLSpanElement;
+
+async function loadR2Settings(): Promise<void> {
+  const cfg = await getR2Config();
+  r2AccountIdEl.value = cfg.accountId;
+  r2BucketNameEl.value = cfg.bucketName;
+  r2PublicUrlEl.value = cfg.publicBaseUrl;
+  r2AccessKeyEl.value = cfg.accessKeyId;
+  r2SecretKeyEl.value = cfg.secretAccessKey;
+  r2DashWebpEl.checked = cfg.convertToWebp;
+  r2DashQualityEl.value = String(cfg.webpQuality);
+  r2DashStatusEl.textContent = isR2Configured(cfg) ? '✓ Configurado' : 'Sin configurar';
+  r2DashStatusEl.style.color = isR2Configured(cfg) ? '#6ee7b7' : '#fde68a';
+}
+
+r2SaveBtn.addEventListener('click', async () => {
+  const qualityNum = Number(r2DashQualityEl.value);
+  const next = {
+    accountId: r2AccountIdEl.value.trim(),
+    bucketName: r2BucketNameEl.value.trim(),
+    publicBaseUrl: r2PublicUrlEl.value.trim() || 'https://img.ethranovels.com',
+    accessKeyId: r2AccessKeyEl.value.trim(),
+    secretAccessKey: r2SecretKeyEl.value.trim(),
+    convertToWebp: r2DashWebpEl.checked,
+    webpQuality: Number.isFinite(qualityNum) ? Math.min(1, Math.max(0.1, qualityNum)) : 0.9,
+  };
+  await saveR2Config(next);
+  await loadR2Settings();
+  toast(isR2Configured(next) ? 'Configuración de Cloudflare R2 guardada.' : 'Guardado (faltan campos para R2).');
+});
+
 init();
+loadR2Settings();

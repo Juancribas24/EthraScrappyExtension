@@ -9,12 +9,26 @@ import {
   writeChapterToFolder,
 } from '../shared/fsStore';
 import {
+  buildImageFilename,
+  resolveImageExtension,
+} from '../shared/imageStore';
+import {
+  convertImageBytesToWebp,
+  getR2Config,
+  isR2Configured,
+  replaceExtWithWebp,
+  sanitizeR2Folder,
+  saveR2Config,
+  uploadToR2,
+} from '../shared/r2Client';
+import {
   getActiveProjectId,
   getAppSettings,
   getAutomationState,
   getLastPickedSelector,
   getProfiles,
   getProjects,
+  matchProfileForUrl,
   matchProjectForUrl,
   saveAppSettings,
   saveProject,
@@ -62,10 +76,33 @@ const skipWarningBox = document.getElementById('skip-warning-box') as HTMLDivEle
 const skipWarningText = document.getElementById('skip-warning-text') as HTMLSpanElement;
 const skipWarningClose = document.getElementById('skip-warning-close') as HTMLButtonElement;
 
+const r2ImagesCountEl = document.getElementById('r2-images-count') as HTMLSpanElement;
+const r2FolderLabelEl = document.getElementById('r2-folder-label') as HTMLParagraphElement;
+const r2RefreshBtn = document.getElementById('r2-refresh-btn') as HTMLButtonElement;
+const r2ConvertWebpCheckbox = document.getElementById('r2-convert-webp') as HTMLInputElement;
+const r2ConfigBadgeEl = document.getElementById('r2-config-badge') as HTMLSpanElement;
+const r2EmptyEl = document.getElementById('r2-empty') as HTMLDivElement;
+const r2ImagesListEl = document.getElementById('r2-images-list') as HTMLDivElement;
+const r2OpenSettingsBtn = document.getElementById('r2-open-settings') as HTMLButtonElement;
+
 const selectedTabIds = new Set<number>();
 let currentSuggestedMatch = '';
 let currentFolderNeedsPerm = false;
 let isUnlinkedNewPage = false;
+
+interface PopupDetectedImage {
+  image: ExtractedImage;
+  filename: string;
+  ignored: boolean;
+  uploading: boolean;
+  uploadedUrl: string | null;
+  uploadedSizeKb: number | null;
+  error: string | null;
+}
+
+let detectedImages: PopupDetectedImage[] = [];
+let detectedChapterBase = 'cap';
+let detectedFolderName = '';
 
 function showSkipWarning(message: string | null | undefined): void {
   if (!message) {
@@ -431,6 +468,7 @@ scrapeCurrentBtn.addEventListener('click', async () => {
           )
         : null;
       await refreshFolderStatus();
+      await detectActiveTabImages(res.result);
       showSkipWarning(saved?.skipWarning?.message ?? null);
       showToast(saved ? `Guardado: ${saved.summary}` : `Guardado: ${res.title}`);
     } else {
@@ -615,6 +653,288 @@ copyBraveFlagBtn.addEventListener('click', async () => {
   showToast('Enlace copiado. Pégalo en la barra de Brave.');
 });
 
+async function refreshR2ConfigBadge(): Promise<void> {
+  const cfg = await getR2Config();
+  r2ConvertWebpCheckbox.checked = cfg.convertToWebp;
+  const ready = isR2Configured(cfg);
+  r2ConfigBadgeEl.textContent = ready ? 'R2 OK' : 'Sin configurar';
+  r2ConfigBadgeEl.classList.toggle('ok', ready);
+  r2ConfigBadgeEl.classList.toggle('warn', !ready);
+}
+
+function getEffectiveImageFilename(item: PopupDetectedImage, asWebp: boolean): string {
+  return asWebp ? replaceExtWithWebp(item.filename) : item.filename;
+}
+
+function renderDetectedImages(): void {
+  const visible = detectedImages.filter((item) => !item.ignored);
+  r2ImagesCountEl.textContent = String(visible.length);
+  r2FolderLabelEl.textContent = detectedFolderName
+    ? `/${detectedFolderName}/`
+    : 'Sin carpeta asignada';
+
+  r2ImagesListEl.innerHTML = '';
+  if (visible.length === 0) {
+    r2EmptyEl.classList.remove('hidden');
+    return;
+  }
+  r2EmptyEl.classList.add('hidden');
+
+  const asWebp = r2ConvertWebpCheckbox.checked;
+
+  for (const item of visible) {
+    const card = document.createElement('div');
+    card.className = `r2-card${item.uploadedUrl ? ' uploaded' : ''}`;
+
+    const thumb = document.createElement('div');
+    thumb.className = 'r2-thumb';
+    const imgEl = document.createElement('img');
+    imgEl.src = item.image.url;
+    imgEl.alt = item.image.alt || 'preview';
+    imgEl.loading = 'lazy';
+    thumb.appendChild(imgEl);
+
+    const info = document.createElement('div');
+    info.className = 'r2-info';
+
+    const displayName = getEffectiveImageFilename(item, asWebp);
+    const nameEl = document.createElement('div');
+    nameEl.className = 'r2-name';
+    nameEl.textContent = displayName;
+    nameEl.title = displayName;
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'r2-meta';
+    const dims =
+      item.image.width && item.image.height
+        ? `${item.image.width}×${item.image.height}`
+        : '';
+    if (item.error) {
+      metaEl.style.color = '#fca5a5';
+      metaEl.textContent = item.error;
+    } else if (item.uploadedUrl) {
+      metaEl.style.color = '#6ee7b7';
+      metaEl.textContent = item.uploadedSizeKb
+        ? `✓ Subida (${item.uploadedSizeKb} KB)`
+        : '✓ Subida a R2';
+    } else {
+      const hint = item.image.filenameHint || '';
+      metaEl.textContent = [dims, hint].filter(Boolean).join(' · ') || 'Lista para subir';
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'r2-actions';
+
+    if (item.uploadedUrl) {
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'r2-upload-btn done';
+      copyBtn.textContent = 'Copiar MD';
+      copyBtn.title = item.uploadedUrl;
+      copyBtn.addEventListener('click', async () => {
+        const alt = (item.image.alt || 'image').replace(/[\r\n\[\]]+/g, ' ').trim();
+        await navigator.clipboard.writeText(`![${alt}](${item.uploadedUrl})`);
+        showToast('Markdown con URL R2 copiado.');
+      });
+      actions.appendChild(copyBtn);
+    } else {
+      const uploadBtn = document.createElement('button');
+      uploadBtn.className = 'r2-upload-btn';
+      uploadBtn.disabled = item.uploading;
+      uploadBtn.textContent = item.uploading ? 'Subiendo...' : 'Subir a R2';
+      uploadBtn.addEventListener('click', async () => {
+        await uploadSinglePopupImage(item);
+      });
+      actions.appendChild(uploadBtn);
+    }
+
+    const ignoreBtn = document.createElement('button');
+    ignoreBtn.className = 'btn-mini';
+    ignoreBtn.textContent = '×';
+    ignoreBtn.title = 'Ignorar / No subir (icono o basura)';
+    ignoreBtn.disabled = item.uploading;
+    ignoreBtn.addEventListener('click', () => {
+      item.ignored = true;
+      renderDetectedImages();
+    });
+    actions.appendChild(ignoreBtn);
+
+    info.appendChild(nameEl);
+    info.appendChild(metaEl);
+    info.appendChild(actions);
+
+    card.appendChild(thumb);
+    card.appendChild(info);
+    r2ImagesListEl.appendChild(card);
+  }
+}
+
+async function uploadSinglePopupImage(item: PopupDetectedImage): Promise<void> {
+  const cfg = await getR2Config();
+  if (!isR2Configured(cfg)) {
+    item.error = 'Configura R2 en el Panel';
+    renderDetectedImages();
+    showToast('Configura tus credenciales de Cloudflare R2 en el Panel.', true);
+    return;
+  }
+
+  item.uploading = true;
+  item.error = null;
+  renderDetectedImages();
+
+  try {
+    const resp = await fetch(item.image.url);
+    if (!resp.ok) {
+      throw new Error(`Descarga falló (HTTP ${resp.status})`);
+    }
+    const rawMime = resp.headers.get('content-type')?.split(';')[0].trim() || 'image/png';
+    const rawBuf = await resp.arrayBuffer();
+    let bytes: Uint8Array = new Uint8Array(rawBuf);
+    let contentType = rawMime;
+
+    let finalName = item.filename;
+    if (r2ConvertWebpCheckbox.checked) {
+      const converted = await convertImageBytesToWebp(bytes, rawMime, cfg.webpQuality);
+      if (converted.converted) {
+        bytes = converted.bytes;
+        contentType = converted.mimeType;
+        finalName = replaceExtWithWebp(item.filename);
+      }
+    }
+
+    const cleanFolder = sanitizeR2Folder(detectedFolderName);
+    const key = cleanFolder ? `${cleanFolder}/${finalName}` : finalName;
+
+    const uploaded = await uploadToR2({
+      config: cfg,
+      key,
+      bytes,
+      contentType,
+    });
+
+    if (!uploaded.ok) {
+      throw new Error(uploaded.error || 'Error subiendo a R2');
+    }
+
+    item.uploadedUrl = uploaded.publicUrl;
+    item.uploadedSizeKb = Math.max(1, Math.round(bytes.byteLength / 1024));
+    item.filename = finalName;
+    showToast(`Subida: ${key} (${item.uploadedSizeKb} KB)`);
+  } catch (err) {
+    item.error = err instanceof Error ? err.message : String(err);
+    showToast(item.error, true);
+  } finally {
+    item.uploading = false;
+    renderDetectedImages();
+  }
+}
+
+async function resolveFolderAndChapterBaseForPopup(title: string): Promise<{
+  folderName: string;
+  chapterBase: string;
+}> {
+  const [projects, active] = await Promise.all([
+    getProjects(),
+    chrome.tabs.query({ active: true, currentWindow: true }),
+  ]);
+  const tabUrl = active[0]?.url ?? '';
+  let proj =
+    projectSelect.value && projectSelect.value !== 'auto'
+      ? projects.find((p) => p.id === projectSelect.value) ?? null
+      : null;
+  if (!proj && tabUrl) {
+    proj = await matchProjectForUrl(tabUrl);
+  }
+
+  const handle = proj ? await getProjectDirHandle(proj.id) : null;
+  const folderName = sanitizeR2Folder(
+    handle?.name || proj?.folderSubpath || proj?.name || '',
+  );
+
+  const titleMatch = title.match(/(\d+)/);
+  const titleNum = titleMatch ? Number(titleMatch[1]) : null;
+  let chapterNum: number | null = titleNum;
+  if (!chapterNum && proj) {
+    chapterNum = proj.nextChapter ?? null;
+  }
+  const prefix = proj?.chapterPrefix ?? 'capitulo_';
+  const chapterBase = chapterNum ? `${prefix}${chapterNum}` : 'cap';
+  return { folderName, chapterBase };
+}
+
+async function ensureContentScriptOnTab(tabId: number): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'PING' } satisfies RuntimeMessage);
+  } catch {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content.js'],
+    });
+  }
+}
+
+async function detectActiveTabImages(preExtracted?: ExtractResult): Promise<void> {
+  let result = preExtracted;
+  if (!result) {
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!active?.id || !active.url || /^chrome|^edge|^brave|^about/.test(active.url)) {
+      detectedImages = [];
+      renderDetectedImages();
+      return;
+    }
+
+    try {
+      const profiles = await getProfiles();
+      const profile =
+        profileSelect.value && profileSelect.value !== 'auto'
+          ? profiles.find((p) => p.id === profileSelect.value) ?? (await matchProfileForUrl(active.url))
+          : await matchProfileForUrl(active.url);
+
+      await ensureContentScriptOnTab(active.id);
+      result = (await chrome.tabs.sendMessage(active.id, {
+        type: 'EXTRACT_PAGE',
+        profile,
+      } satisfies RuntimeMessage)) as ExtractResult;
+    } catch {
+      detectedImages = [];
+      renderDetectedImages();
+      return;
+    }
+  }
+
+  const { folderName, chapterBase } = await resolveFolderAndChapterBaseForPopup(result?.title ?? '');
+  detectedFolderName = folderName;
+  detectedChapterBase = chapterBase;
+
+  const imgs = result?.images ?? [];
+  detectedImages = imgs.map((img, i) => {
+    const ext = resolveImageExtension('', img.filenameHint, img.url);
+    return {
+      image: img,
+      filename: buildImageFilename(detectedChapterBase, i + 1, ext, img.filenameHint),
+      ignored: false,
+      uploading: false,
+      uploadedUrl: null,
+      uploadedSizeKb: null,
+      error: null,
+    };
+  });
+  renderDetectedImages();
+}
+
+r2RefreshBtn.addEventListener('click', async () => {
+  await detectActiveTabImages();
+});
+
+r2ConvertWebpCheckbox.addEventListener('change', async () => {
+  const cfg = await getR2Config();
+  await saveR2Config({ ...cfg, convertToWebp: r2ConvertWebpCheckbox.checked });
+  renderDetectedImages();
+});
+
+r2OpenSettingsBtn.addEventListener('click', async () => {
+  await openDashboardTab();
+});
+
 async function init(): Promise<void> {
   if (!('showDirectoryPicker' in window)) {
     braveFlagBox.classList.remove('hidden');
@@ -628,6 +948,8 @@ async function init(): Promise<void> {
   popupAutoZip.checked = settings.autoZipOnFinish;
   await detectActiveTabProject();
   await refreshFolderStatus();
+  await refreshR2ConfigBadge();
+  await detectActiveTabImages();
   renderAutomation(await getAutomationState());
   setInterval(async () => {
     renderAutomation(await getAutomationState());
